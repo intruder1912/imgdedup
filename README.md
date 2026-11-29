@@ -82,7 +82,8 @@ cargo build --release
 ```
 
 See [Getting started](docs/guide/getting-started.md#install) for the
-download/checksum walkthrough and platform-specific notes.
+download/checksum walkthrough, an optional check against GitHub's release
+attestation, and platform-specific notes.
 
 ## Usage
 
