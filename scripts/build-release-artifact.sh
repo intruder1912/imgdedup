@@ -15,7 +15,10 @@
 #
 # Usage: build-release-artifact.sh <target> <version> <tag> <archive> <out-dir>
 #   target   Rust target triple, e.g. x86_64-unknown-linux-gnu. Must match the
-#            host's own triple (rustc -vV); this script never cross-compiles.
+#            host's own triple (rustc -vV), with one exception: a
+#            <arch>-unknown-linux-musl target on its <arch>-unknown-linux-gnu
+#            host (same CPU, other libc; ADR-0022). This script never builds
+#            for another architecture.
 #   version  SemVer to stamp into Cargo.toml and assert in `-V` output,
 #            without a leading 'v' (e.g. 1.2.3).
 #   tag      Release tag used only in the archive's filename stem, e.g.
@@ -67,10 +70,26 @@ export CARGO_TARGET_DIR=target
 # whose filename claims an architecture it doesn't contain — the same check
 # release.yml ran inline before this extraction, now shared instead of
 # duplicated per matrix leg.
+#
+# The musl exception (ADR-0022) keeps the CPU architecture fixed: the binary
+# is built for the machine it is built on and runs there below, it just links
+# musl statically instead of glibc dynamically. Building musl needs the
+# target's standard library (`rustup target add`) and a musl C compiler
+# (`musl-tools`) for blake3's and mimalloc's C code; the workflow installs both.
 host="$(rustc -vV | sed -n 's/^host: //p')"
+cross_libc=""
 if [ "$host" != "$target" ]; then
-  echo "::error::host toolchain ($host) does not match requested target ($target); this script does not cross-compile" >&2
-  exit 1
+  case "$target" in
+  *-unknown-linux-musl)
+    if [ "$host" = "${target%-musl}-gnu" ]; then
+      cross_libc=1
+    fi
+    ;;
+  esac
+  if [ -z "$cross_libc" ]; then
+    echo "::error::host toolchain ($host) does not match requested target ($target); this script does not cross-compile" >&2
+    exit 1
+  fi
 fi
 
 # Cargo.toml's `version` is a permanent development placeholder — the release
@@ -86,17 +105,51 @@ grep -qx "version = \"$version\"" Cargo.toml
 # Not --locked: the stamp above makes Cargo.lock's own `imgdedup` entry stale
 # by design; cargo rewrites just that one entry, leaving every dependency pin
 # untouched.
-cargo build --release
+if [ -n "$cross_libc" ]; then
+  cargo build --release --target "$target"
+  bin_dir="target/$target/release"
+else
+  cargo build --release
+  bin_dir="target/release"
+fi
 
 bin_suffix=""
 case "$target" in
 *windows*) bin_suffix=".exe" ;;
 esac
-bin="target/release/imgdedup${bin_suffix}"
+bin="$bin_dir/imgdedup${bin_suffix}"
 if [ ! -x "$bin" ]; then
   echo "::error::expected binary not found at $bin after 'cargo build --release'" >&2
   exit 1
 fi
+
+# A musl archive is published as the build that runs on any Linux, so it must
+# not depend on a dynamic loader or shared library: no PT_INTERP program
+# header and no DT_NEEDED entry. (readelf is part of binutils, present on
+# every Ubuntu runner and in the pre-flight container.) Keyed on the target,
+# not on how it was built: a musl archive must be static wherever it is made.
+#
+# readelf's output is captured first, outside any `if`, so that a readelf
+# failure (missing, not an ELF file) aborts under `set -e` instead of reading
+# as "static"; and matched without a pipe, for the SIGPIPE reason given at the
+# --version check below. The ELF type is asserted positively as well.
+# (static-pie, Rust's default for musl, has a dynamic section but neither
+# INTERP nor NEEDED, so it passes.)
+case "$target" in
+*-musl)
+  elf_header="$(readelf -hW "$bin")"
+  program_headers="$(readelf -lW "$bin")"
+  dynamic_section="$(readelf -dW "$bin")"
+  if ! grep -Eq '^ *Type: +(EXEC|DYN) ' <<<"$elf_header"; then
+    echo "::error::$bin is not an ELF executable; refusing to package it as $target" >&2
+    exit 1
+  fi
+  if grep -q '^ *INTERP ' <<<"$program_headers" || grep -q '(NEEDED)' <<<"$dynamic_section"; then
+    echo "::error::$bin is not statically linked; refusing to package it as $target" >&2
+    exit 1
+  fi
+  ;;
+esac
 
 # `-V` is the stable, one-line, machine-readable form: exactly
 # "imgdedup <version>" with no trailing content. This is the assertion that

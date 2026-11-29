@@ -29,6 +29,12 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 walkdir = "2"
 
+# musl builds only (ADR-0022): musl's own allocator made a parallel scan
+# about 3.4x slower than the glibc build in a measured run; mimalloc brings
+# it to about 1.3x. Other targets keep their platform allocator.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "0.1.52"
+
 [dev-dependencies]
 assert_cmd = "2"
 predicates = "3"

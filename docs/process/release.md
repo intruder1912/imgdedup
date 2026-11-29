@@ -198,8 +198,8 @@ gates on `npm audit`.
 
 ### Artifacts
 
-Four targets, each built natively (no cross-compilation) on a GitHub-hosted
-runner:
+Seven targets, each built on a GitHub-hosted runner of its own CPU
+architecture (no cross-compilation to another architecture):
 
 | Target | Runner | Archive |
 |---|---|---|
@@ -207,12 +207,21 @@ runner:
 | `aarch64-apple-darwin` | `macos-latest` (Apple Silicon) | `.tar.gz` |
 | `x86_64-apple-darwin` | `macos-15-intel` | `.tar.gz` |
 | `x86_64-pc-windows-msvc` | `windows-latest` | `.zip` |
+| `x86_64-unknown-linux-musl` | `ubuntu-24.04` | `.tar.gz` |
+| `aarch64-unknown-linux-musl` | `ubuntu-24.04-arm` | `.tar.gz` |
+| `aarch64-pc-windows-msvc` | `windows-11-arm` | `.zip` |
 
-The Linux artifact carries a **glibc ≥ 2.39** floor (Ubuntu 24.04/Debian
-13/Fedora 40+). `musl` static Linux and any `aarch64` Linux/Windows targets are
-intentionally **not** shipped yet. Widening the matrix is tracked in issue #119
-(formerly TASK-0326); the owner ruled on 2026-11-15 that it does not gate
-making the repository public and is not urgent.
+The last three were added by
+[ADR-0022](../adr/0022-musl-and-arm-release-targets.md) (issue #119) and ship
+from the release after `v0.7.0` on. The `x86_64-unknown-linux-gnu` artifact
+carries a **glibc ≥ 2.39** floor (Ubuntu 24.04/Debian 13/Fedora 40+). The
+`musl` artifacts are statically linked (the build script refuses to package
+one that is not) and run on any Linux; they are built on a glibc runner of the
+same architecture, with `musl-tools` installed for the C code in blake3 and
+mimalloc. musl builds use mimalloc instead of musl's own allocator, which made
+a parallel scan about 3.4× slower (ADR-0022). There is no `aarch64` glibc
+Linux build: the static one covers every ARM64 Linux. CI's `rust` job tests
+both ARM architectures and both musl targets on every PR.
 
 Each archive is named `imgdedup-v<version>-<target-triple>.{tar.gz,zip}` and
 contains one top-level directory of the same name holding the `imgdedup`

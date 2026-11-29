@@ -257,6 +257,10 @@ Hence the two-part answer:
 
 ## Amendment 2026-08-02 — binary artifacts (TASK-0211)
 
+*(The target matrix below is widened to seven targets by
+[ADR-0022](0022-musl-and-arm-release-targets.md), 2026-11-29: musl Linux on
+x86_64 and aarch64, and Windows on ARM.)*
+
 This ADR named TASK-0211 as the owner of three loose ends: which binaries to
 ship, how the released version reaches them given `Cargo.toml` is never
 bumped, and how to build them at all given a `GITHUB_TOKEN`-pushed tag
