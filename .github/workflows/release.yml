@@ -405,11 +405,15 @@ jobs:
       - name: Detect what (if anything) was just published
         id: detect
         if: always()
+        env:
+          BOOTSTRAP_READY: ${{ steps.bootstrap.outputs.ready }}
         run: |
           set -euo pipefail
 
           # `tag`/`version` become `needs.release.outputs.*`, which the assets
-          # job interpolates into `run:` blocks and into a sed replacement.
+          # job passes, via `env:`, to the build script (where `version` lands
+          # in a sed replacement and `tag` in the archive filename), to
+          # `gh release upload`, and to `actions/checkout`'s `ref:`.
           # Git ref names may legally contain `$`, backticks and parens, so
           # constrain the value to the SemVer charset here — the single point
           # where it originates — instead of trusting every use downstream.
@@ -435,7 +439,7 @@ jobs:
             exit 0
           fi
 
-          if [ "${{ steps.bootstrap.outputs.ready }}" != "true" ]; then
+          if [ "$BOOTSTRAP_READY" != "true" ]; then
             echo "released=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -565,14 +569,20 @@ jobs:
         # unconditional) and the actual publish below, which needs the
         # `GITHUB_TOKEN` this script never sees.
         id: package
+        # Every value reaches the shell as an environment variable, never via
+        # `${{ }}` interpolation into `run:` (issue #152, CodeQL
+        # actions/code-injection). `tag`/`version` are SemVer-validated where
+        # they originate (the `detect` step), but that is no reason for this
+        # step to depend on it.
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.release.outputs.version }}
+          TAG: ${{ needs.release.outputs.tag }}
+          ARCHIVE: ${{ matrix.archive }}
         run: |
           set -euo pipefail
           scripts/build-release-artifact.sh \
-            "${{ matrix.target }}" \
-            "${{ needs.release.outputs.version }}" \
-            "${{ needs.release.outputs.tag }}" \
-            "${{ matrix.archive }}" \
-            "$RUNNER_TEMP"
+            "$TARGET" "$VERSION" "$TAG" "$ARCHIVE" "$RUNNER_TEMP"
           echo "dir=$RUNNER_TEMP" >> "$GITHUB_OUTPUT"
           # Read back, not reconstructed: the script itself is the one place
           # that knows the archive's real filename.
@@ -581,13 +591,18 @@ jobs:
       - name: Upload the archive and checksum to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # As in the step above (issue #152): environment, not interpolation.
+          # `file` is read back from a file the build script wrote, which
+          # static analysis cannot trace to the validated tag.
+          DIR: ${{ steps.package.outputs.dir }}
+          FILE: ${{ steps.package.outputs.file }}
+          TAG: ${{ needs.release.outputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          cd "${{ steps.package.outputs.dir }}"
-          gh release upload "${{ needs.release.outputs.tag }}" \
-            "${{ steps.package.outputs.file }}" \
-            "${{ steps.package.outputs.file }}.sha256" \
-            --repo "${{ github.repository }}" \
+          cd "$DIR"
+          gh release upload "$TAG" "$FILE" "$FILE.sha256" \
+            --repo "$REPO" \
             --clobber
 
   # The last step of a release, and the only one that cannot be undone. With
