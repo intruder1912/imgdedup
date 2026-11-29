@@ -34,7 +34,8 @@ Summary:
    `docs/<slug>`. See [`docs/process/branching.md`](docs/process/branching.md).
 3. **Implement** using TDD (failing test → pass → refactor).
 4. **Validate locally**: run `make validate` (Markdown/spell/link check, shell
-   script and workflow lint, format check, lint, tests, dependency audit).
+   script and workflow lint, format check, lint, tests, dependency audit,
+   third-party license notices).
    Fix everything.
 5. **Commit** with a Conventional Commit message
    (see [`docs/process/commits.md`](docs/process/commits.md)).

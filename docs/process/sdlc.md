@@ -108,7 +108,8 @@ Issues, and **what happened in a unit** is in its pull request
 5. **Validate locally:** `make validate` — Markdown lint, spell check, link
    check, shell-script lint (`shellcheck`), GitHub Actions workflow lint
    (`actionlint`), format check, lint, the test suite, and the dependency
-   audit (`cargo deny`, the same check as CI's `security` job). **Fix every
+   audit (`cargo deny`) and the third-party license-notices check
+   (`scripts/notices.sh --check`), the same checks as CI's `security` job. **Fix every
    finding before pushing.** `make coverage` runs CI's coverage floor
    (95% of lines, ADR-0023) locally; it is not part of `make validate`.
 6. **Review before the PR opens.** Because a unit now spans **many commits** on
