@@ -35,6 +35,13 @@ walkdir = "2"
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc = "0.1.52"
 
+# Unix only, for the O_NONBLOCK / O_NOCTTY constants that std does not export
+# (issue #174, src/regular_file.rs). Constants only: no unsafe calls. The same
+# locked version already ships in the Linux binaries (via `trash`); it is new
+# to the macOS ones.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 assert_cmd = "2"
 predicates = "3"

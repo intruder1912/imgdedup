@@ -163,7 +163,7 @@ The reasons you may see:
 | Reason | Meaning |
 |---|---|
 | `no longer exists` | The file was already gone by the time it was re-checked — most often because a previous run already removed it (see [idempotence](#idempotence-re-running-is-a-no-op) below). |
-| `no longer a regular file` | The file is no longer a plain file — for example, it was replaced by a symlink after the scan. |
+| `no longer a regular file` | The file is no longer a plain file — for example, it was replaced by a directory or a named pipe (FIFO) after the scan. |
 | `the file to keep is missing or unusable` | The group's keeper is gone or no longer a regular file. Removing the candidate could destroy the last remaining copy, so it is refused. |
 | `content changed since the scan` | The file no longer matches its keeper byte for byte. Something modified it after it was scanned. |
 | `now hard-linked to the file being kept` | The file became a hard link to its keeper since the scan. It and the keeper are the same physical file now, so removing it would remove the keeper too. |

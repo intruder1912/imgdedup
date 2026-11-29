@@ -386,6 +386,7 @@ dependencies = [
  "blake3",
  "clap",
  "infer",
+ "libc",
  "mimalloc",
  "predicates",
  "rayon",
