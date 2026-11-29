@@ -1,5 +1,12 @@
 # imgdedup
 
+[![CI](https://github.com/intruder1912/imgdedup/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/intruder1912/imgdedup/actions/workflows/ci.yml)
+[![Security](https://github.com/intruder1912/imgdedup/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/intruder1912/imgdedup/actions/workflows/security.yml)
+[![Release workflow](https://github.com/intruder1912/imgdedup/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/intruder1912/imgdedup/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/intruder1912/imgdedup)](https://github.com/intruder1912/imgdedup/releases/latest)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![Rust toolchain](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fintruder1912%2Fimgdedup%2Fmain%2Frust-toolchain.toml&query=%24.toolchain.channel&label=Rust%20toolchain&logo=rust&color=orange)](rust-toolchain.toml)
+
 A fast, cross-platform command-line tool for finding and safely removing
 duplicate images.
 
