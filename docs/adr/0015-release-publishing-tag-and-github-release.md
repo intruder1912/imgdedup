@@ -656,7 +656,9 @@ release) would stop working too.
   semantic-release still creates and pushes the `v<version>` tag itself (core,
   before any publish plugin runs), so the tag-diff detection is unchanged, but
   the GitHub Release it creates is a draft.
-- **`assets`** uploads to the draft, as before. `--clobber` stays, so a re-run
+- **`assets`** uploads to the draft, as before *(superseded the same day —
+  see the [read-only build legs amendment](#amendment-2026-11-29--read-only-build-legs-a-separate-upload-job-issue-157):
+  the `upload` job does it now)*. `--clobber` stays, so a re-run
   of a failed leg can replace a half-uploaded file, which a draft still allows.
 - **`publish`**, a new final job, `needs: [release, assets]`, so it is skipped
   if any leg failed or was cancelled. It checks that the release is still a
@@ -788,6 +790,39 @@ the runner, and the published binaries could contain dependency versions no
 check ever saw. With it, drift fails CI before merge and fails the release
 build if it ever reached one; the only lockfile line that may differ from the
 audited commit is the root package's own version.
+
+## Amendment 2026-11-29 — read-only build legs, a separate upload job (issue #157)
+
+The `assets` matrix legs now hold only `contents: read`. Each hands its archive
+and checksum on as a workflow artifact (`actions/upload-artifact`, one-day
+retention), and a new single `upload` job — `needs: [release, assets]`,
+`contents: write` — downloads them all and runs the one `gh release upload`.
+`publish` now `needs: [release, upload]`; its exact-asset-set and checksum
+checks are unchanged.
+
+**Why:** the legs compile every dependency, so they run third-party build
+scripts. A token a job holds is readable by any code in that job — from the
+runner process's memory even when it is only in one step's `env:` — so the
+write token now lives only in a job that runs the official artifact action and
+`gh`, nothing compiled. **Trade-off:** a failed leg now uploads nothing at all
+(before, the other legs' archives reached the draft). That changes nothing
+users see — `publish` already refused a partial draft — and recovery is the
+same: re-run the failed jobs within a day, or the repair dispatch. `upload`
+uploads exactly the expected archive set and refuses anything missing or extra,
+since an unexpected name on the draft would block every later `publish`.
+
+**What this does not protect.** Code that can read the runner's memory in a leg
+can also take the job's `ACTIONS_RUNTIME_TOKEN`, and with it upload artifacts
+for this run under any name (another target's included) or write Actions cache
+entries that ci.yml later restores. Neither is new — the old write token
+allowed strictly more — but they are the remaining exposure. `publish`'s
+checksum check proves only that the bytes were not altered between a leg, the
+artifact store, the draft and the download (download-artifact also verifies
+the artifact digest); the `.sha256` comes from the same leg, so it proves
+nothing about whether the binary is clean or which leg built it. Build
+provenance (`actions/attest-build-provenance` in the legs, which needs
+`id-token`/`attestations: write`) would cut against this change's goal of a
+token-free build job; it is tracked separately in issue #156.
 
 ## Links
 

@@ -30,8 +30,12 @@ is **immutable**. The mechanism is decided in
      `BREAKING CHANGE` → major),
    - creates and pushes the `v<version>` Git tag,
    - creates the GitHub Release with the generated notes, **as a draft**.
-5. The `assets` job builds the four platform binaries and attaches them to the
-   draft (TASK-0211; see [Distribution targets](#distribution-targets) below).
+5. The `assets` job builds the platform binaries, one matrix leg per target,
+   with a **read-only** token, and hands each archive on as a workflow
+   artifact (TASK-0211; see [Distribution targets](#distribution-targets)
+   below). The `upload` job, the only one that can write to the draft, then
+   attaches them all. The split keeps the write token out of the job that
+   compiles every dependency and so runs their build scripts (issue #157).
 6. The `publish` job checks the draft has exactly the expected archives and
    checksums, downloads them and verifies every checksum, and only then
    publishes the release. It then confirms the release is immutable and
@@ -251,14 +255,17 @@ with an owner-managed signing identity.
 
 ### Recovering a release that did not finish
 
-A failed or cancelled `assets` leg, or a failed `publish` check, leaves the
-release as a **draft**: the tag exists, the release is invisible to the public,
-and nothing is locked yet. Until it is dealt with, every later release attempt
-fails with a "draft release(s) waiting" error. Either:
+A failed or cancelled `assets` leg, a failed `upload`, or a failed `publish`
+check leaves the release as a **draft**: the tag exists, the release is
+invisible to the public, and nothing is locked yet. Until it is dealt with,
+every later release attempt fails with a "draft release(s) waiting" error.
+Either:
 
 - **re-run the failed jobs** of that run from the Actions UI ("Re-run failed
-  jobs"); the `release` job's outputs (tag, version) are kept; or
-- **dispatch the workflow with the draft's tag**, which rebuilds all four
+  jobs"); the `release` job's outputs (tag, version) are kept, and so are the
+  archives the legs that did succeed handed on — for one day (the artifacts'
+  retention), after which use the dispatch below; or
+- **dispatch the workflow with the draft's tag**, which rebuilds all seven
   binaries, attaches them (replacing any partial upload) and publishes:
 
   ```sh
@@ -320,7 +327,7 @@ scripts/release-preflight.sh --keep       # keep the worktree on exit, for inspe
 changes are never rehearsed, matching what a real release actually publishes
 (`release.yml` checks out a tag, never a working tree).
 
-It builds two of the four legs — a glibc Linux target inside a rootless
+It builds two of the seven legs — a glibc Linux target inside a rootless
 [podman](https://podman.io/) container, and `aarch64-apple-darwin` natively
 when run on Apple Silicon macOS — calling
 [`scripts/build-release-artifact.sh`](../../scripts/build-release-artifact.sh),
@@ -381,7 +388,7 @@ that binary.
 - **CI keeps it current.** The `security` job runs `make notices-check`'s
   script whenever a dependency file, the configuration or the file itself
   changes, and fails when the committed file differs from a fresh one.
-- **One file covers all four release targets.** A crate that only one
+- **One file covers all seven release targets.** A crate that only one
   platform links (the `windows*` crates, the `objc2*` crates) is listed in
   every archive. Crate versions are left out, so most version bumps do not
   change the file.

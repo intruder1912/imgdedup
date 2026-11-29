@@ -5,17 +5,18 @@ name: Release
 # TASK-0333(b) (manual-only trigger) and 2026-11-29 for issue #130 (draft-first
 # publishing, release immutability, automatic trigger again).
 #
-# semantic-release computes the SemVer bump from the Conventional Commit history,
-# creates the `v<version>` tag and the GitHub Release with generated notes — as
-# a DRAFT (`draftRelease` in .releaserc.json). The `assets` job attaches the
-# binaries to the draft, and the `publish` job verifies them and only then
-# publishes. The repository has release immutability enabled, so publishing
-# locks the assets and the tag for good: everything that can go wrong must go
-# wrong before that point, while the release is still an invisible draft.
-# Nothing is committed back to `main`: the tag lives in `refs/tags/*` and the
-# `main` ruleset targets `refs/heads/main`, so this needs no release bot, no PAT
-# and no protection bypass — only the workflow's own GITHUB_TOKEN with
-# `contents: write`. See docs/process/release.md for the operational procedure.
+# semantic-release computes the SemVer bump from the Conventional Commit
+# history, creates the `v<version>` tag and the GitHub Release with generated
+# notes — as a DRAFT (`draftRelease` in .releaserc.json). The `assets` job
+# builds the binaries with a read-only token, the `upload` job attaches them to
+# the draft, and the `publish` job verifies them and only then publishes. The
+# repository has release immutability enabled, so publishing locks the assets
+# and the tag for good: everything that can go wrong must go wrong before that
+# point, while the release is still an invisible draft. Nothing is committed
+# back to `main`: the tag lives in `refs/tags/*` and the `main` ruleset targets
+# `refs/heads/main`, so this needs no release bot, no PAT and no protection
+# bypass — only the workflow's own GITHUB_TOKEN with `contents: write`. See
+# docs/process/release.md for the operational procedure.
 #
 # The `release-tags` ruleset (.github/rulesets/release-tags.json, ADR-0003
 # amendment 2026-11-15) blocks moving and deleting `v*` tags and leaves
@@ -51,11 +52,12 @@ on:
   #     that anything short of green fails loudly instead of skipping.
   #  2. Set `tag` to the tag of a release that is still a DRAFT: (re-)build
   #     and attach its binaries, then publish it. This is the recovery path
-  #     for a run whose `assets` or `publish` job failed. A published release
-  #     cannot be repaired at all: release immutability (ADR-0015, amendment
-  #     2026-11-29) locks its assets and tag, so a broken published release
-  #     is fixed by cutting the next patch version. The path asserts nothing
-  #     about CI, on purpose: the draft was gated when its tag was cut.
+  #     for a run whose `assets`, `upload` or `publish` job failed. A
+  #     published release cannot be repaired at all: release immutability
+  #     (ADR-0015, amendment 2026-11-29) locks its assets and tag, so a broken
+  #     published release is fixed by cutting the next patch version. The
+  #     path asserts nothing about CI, on purpose: the draft was gated when
+  #     its tag was cut.
   workflow_dispatch:
     inputs:
       tag:
@@ -69,6 +71,20 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # One per `assets` matrix leg, with its archive extension; `upload` and
+  # `publish` both check against it. Keep in step with the matrix: a leg added
+  # there without being added here makes `upload` refuse (an unexpected
+  # archive), never publish silently.
+  EXPECTED: >-
+        x86_64-unknown-linux-gnu.tar.gz
+        aarch64-apple-darwin.tar.gz
+        x86_64-apple-darwin.tar.gz
+        x86_64-pc-windows-msvc.zip
+        x86_64-unknown-linux-musl.tar.gz
+        aarch64-unknown-linux-musl.tar.gz
+        aarch64-pc-windows-msvc.zip
 
 concurrency:
   # Never cancel a publishing run half-way through (`cancel-in-progress:
@@ -280,13 +296,13 @@ jobs:
           echo "proceed=true" >> "$GITHUB_OUTPUT"
 
       # Drafts are where a release waits between its tag being cut and its
-      # binaries being verified and published (ADR-0015, amendment
-      # 2026-11-29). A draft left behind means an earlier run's `assets` or
+      # binaries being verified and published (ADR-0015, amendment 2026-11-29).
+      # A draft left behind means an earlier run's `assets`, `upload` or
       # `publish` job failed. On the normal path that refuses a new release:
       # semantic-release counts the draft's tag as released, so carrying on
-      # would cut the next version and strand the draft for good. On the
-      # repair path it is the opposite check: the tag given must belong to a
-      # draft, because a published release cannot be changed any more.
+      # would cut the next version and strand the draft for good. On the repair
+      # path it is the opposite check: the tag given must belong to a draft,
+      # because a published release cannot be changed any more.
       #
       # Fails on both triggers: a stranded draft needs a human, and every
       # later merge failing here is how it gets noticed.
@@ -471,11 +487,12 @@ jobs:
     if: needs.release.outputs.released == 'true'
     runs-on: ${{ matrix.os }}
     permissions:
-      # `gh release upload` to the draft release the release job just created
-      # (or was told to repair). No other write access is used or needed.
-      # Uploading — and `--clobber` replacing an asset on a re-run — only
-      # works while the release is a draft; `publish` locks it afterwards.
-      contents: write
+      # Read only (issue #157). This job compiles every dependency, so it runs
+      # third-party code (build scripts) that could read any token the job
+      # holds, from the runner's memory if not from the environment. The
+      # archives go to the `upload` job below, which holds the write token and
+      # runs nothing but the official artifact action and `gh`.
+      contents: read
     defaults:
       run:
         shell: bash
@@ -514,8 +531,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release.outputs.tag }}
-          # This job never pushes anything via git — uploads go through `gh`
-          # with an explicit GH_TOKEN below — so the checkout token is dropped.
+          # This job never pushes anything and holds no write token (the
+          # `upload` job does the uploading), so the checkout token is dropped.
           persist-credentials: false
 
       - name: Install pinned Rust toolchain
@@ -566,8 +583,8 @@ jobs:
         # the part that is expensive to get wrong twice. What stays inline
         # here, deliberately never moved into the shared script: the
         # architecture-mismatch guard (now the script's own first check,
-        # unconditional) and the actual publish below, which needs the
-        # `GITHUB_TOKEN` this script never sees.
+        # unconditional) and the upload, which happens in the `upload` job
+        # with a write token that neither this script nor this job ever has.
         id: package
         # Every value reaches the shell as an environment variable, never via
         # `${{ }}` interpolation into `run:` (issue #152, CodeQL
@@ -588,22 +605,72 @@ jobs:
           # that knows the archive's real filename.
           echo "file=$(cat "$RUNNER_TEMP/.artifact-filename")" >> "$GITHUB_OUTPUT"
 
-      - name: Upload the archive and checksum to the release
+      - name: Hand the archive and checksum to the upload job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            ${{ steps.package.outputs.dir }}/${{ steps.package.outputs.file }}
+            ${{ steps.package.outputs.dir }}/${{ steps.package.outputs.file }}.sha256
+          if-no-files-found: error
+          # Only this run's `upload` job reads it; the release is the copy
+          # that is kept.
+          retention-days: 1
+          # A leg that failed after uploading (e.g. in a post step) can then be
+          # re-run without a name clash.
+          overwrite: true
+
+  # The only job that writes to the draft release's assets (issue #157). It
+  # runs after every platform leg succeeded, downloads their archives, and
+  # uploads them all; `publish` then checks the exact set. If any leg failed,
+  # this is skipped and the draft keeps whatever it had — the repair dispatch
+  # (use (2) in the trigger comment) rebuilds every leg and comes back here.
+  upload:
+    name: upload
+    needs: [release, assets]
+    if: needs.release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      # `gh release upload` to the draft the release job created (or was told
+      # to repair). `--clobber`, replacing an asset on a re-run, only works
+      # while the release is a draft; `publish` locks it afterwards.
+      contents: write
+    env:
+      REPO: ${{ github.repository }}
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - name: Collect every leg's archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/assets
+
+      - name: Upload the archives and checksums to the draft release
         env:
+          # Only this step sees the write token, not the artifact action.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # As in the step above (issue #152): environment, not interpolation.
-          # `file` is read back from a file the build script wrote, which
-          # static analysis cannot trace to the validated tag.
-          DIR: ${{ steps.package.outputs.dir }}
-          FILE: ${{ steps.package.outputs.file }}
-          TAG: ${{ needs.release.outputs.tag }}
-          REPO: ${{ github.repository }}
+          DIR: ${{ runner.temp }}/assets
         run: |
           set -euo pipefail
+          # Exactly the expected files, nothing missing and nothing extra: an
+          # unexpected name uploaded to the draft would stay there (--clobber
+          # only replaces matching names) and fail every later `publish`.
+          # download-artifact creates no directory when nothing matched.
+          mkdir -p "$DIR"
           cd "$DIR"
-          gh release upload "$TAG" "$FILE" "$FILE.sha256" \
-            --repo "$REPO" \
-            --clobber
+          files=()
+          for leg in $EXPECTED; do
+            files+=("imgdedup-$TAG-$leg" "imgdedup-$TAG-$leg.sha256")
+          done
+          expected="$(printf '%s\n' "${files[@]}" | sort)"
+          actual="$(find . -maxdepth 1 -type f -printf '%f\n' | sort)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::the legs did not hand over exactly the expected archives"
+            diff <(echo "$expected") <(echo "$actual") || true
+            exit 1
+          fi
+          gh release upload "$TAG" "${files[@]}" --repo "$REPO" --clobber
 
   # The last step of a release, and the only one that cannot be undone. With
   # release immutability enabled on the repository (ADR-0015, amendment
@@ -612,14 +679,14 @@ jobs:
   # name unusable. So the draft is checked first, completely, and published
   # only if every check passes.
   #
-  # `needs: assets` with GitHub's implicit `success()`: if any platform leg
-  # failed or was cancelled, this job is skipped and the release stays an
-  # invisible draft — the safe way to fail. Finish it by dispatching this
-  # workflow with the draft's tag (use (2) in the trigger comment), which
+  # `needs: upload` with GitHub's implicit `success()`: if any platform leg (and
+  # so `upload`) failed or was cancelled, this job is skipped and the release
+  # stays an invisible draft — the safe way to fail. Finish it by dispatching
+  # this workflow with the draft's tag (use (2) in the trigger comment), which
   # rebuilds the binaries and comes back here.
   publish:
     name: publish
-    needs: [release, assets]
+    needs: [release, upload]
     if: needs.release.outputs.released == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -633,17 +700,6 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
       TAG: ${{ needs.release.outputs.tag }}
-      # One per `assets` matrix leg, with its archive extension. Keep in step
-      # with the matrix: a leg added there without being added here makes this
-      # job refuse to publish (an unexpected asset), never publish silently.
-      EXPECTED: >-
-        x86_64-unknown-linux-gnu.tar.gz
-        aarch64-apple-darwin.tar.gz
-        x86_64-apple-darwin.tar.gz
-        x86_64-pc-windows-msvc.zip
-        x86_64-unknown-linux-musl.tar.gz
-        aarch64-unknown-linux-musl.tar.gz
-        aarch64-pc-windows-msvc.zip
     steps:
       - name: Verify the draft's assets
         run: |
