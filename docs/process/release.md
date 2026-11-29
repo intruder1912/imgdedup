@@ -39,7 +39,9 @@ is **immutable**. The mechanism is decided in
 6. The `publish` job checks the draft has exactly the expected archives and
    checksums, downloads them and verifies every checksum, and only then
    publishes the release. It then confirms the release is immutable and
-   verifies GitHub's release attestation for every archive.
+   verifies GitHub's release attestation for every archive. Before publishing
+   it also checks every archive's build provenance, which the `upload` job
+   creates (issue #156).
 
 No release happens when only release-neutral commits (`docs`, `chore`, `ci`,
 `build`, `test`, `refactor`, `style`) are present since the last tag: the run
@@ -84,7 +86,8 @@ What it means in practice:
   fixed by merging the fix and letting the next patch version ship.
 - **Deleting a published release does not free its version.** The tag name can
   never be used again.
-- **Users can verify a download** against GitHub's release attestation:
+- **Users can verify a download** against GitHub's release attestation, and
+  (releases after `v0.8.3`) its build provenance with `gh attestation verify`:
 
   ```sh
   gh release verify v<version>

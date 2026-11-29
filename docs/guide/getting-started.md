@@ -74,6 +74,26 @@ gh release verify-asset "$version" "imgdedup-$version-$target.tar.gz" \
 A match prints `Verification succeeded!`. How the release side works is in
 [Release immutability](../process/release.md#release-immutability).
 
+Those two checks prove the file is the one published for that release. To
+check *where it came from* as well, verify its build provenance: a signed
+statement, made by this repository's release workflow during the run that
+produced the release, that binds the archive's checksum to that workflow and
+run. Releases after `v0.8.3` carry it.
+
+```sh
+gh attestation verify "imgdedup-$version-$target.tar.gz" \
+  -R intruder1912/imgdedup \
+  --signer-workflow intruder1912/imgdedup/.github/workflows/release.yml@refs/heads/main \
+  --deny-self-hosted-runners
+```
+
+A match prints the build and signer repository and workflow
+(`release.yml@refs/heads/main`). Add `--format json` to see the run and the
+commit it is attributed to — the commit `main` was at when the release run
+started, which can be newer than the commit the release's tag points to; the
+tag is what was built. Like the checks above, this proves origin, not that the
+code is free of bugs.
+
 The archive also contains `LICENSE-MIT`, `LICENSE-APACHE`,
 `THIRD-PARTY-LICENSES.txt` (the licenses of the libraries built into the
 binary; in releases after `v0.7.0`, while `v0.7.0` has it as a separate file
