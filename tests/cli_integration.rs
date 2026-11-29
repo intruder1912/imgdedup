@@ -1649,6 +1649,10 @@ fn a_closed_stdout_does_not_panic_and_exits_1() {
 /// says why instead of exiting `1` in silence.
 #[cfg(unix)]
 #[test]
+// Not under `cargo llvm-cov` (ADR-0023): the child runs with `ulimit -f 1`,
+// which also truncates the instrumented binary's own .profraw file, and one
+// corrupt profile makes the whole coverage report fail to merge.
+#[cfg_attr(coverage, ignore = "ulimit -f also truncates the coverage profile")]
 fn a_report_that_cannot_be_written_to_a_file_says_why() {
     let dir = tempfile::tempdir().expect("tempdir");
     // Enough duplicate pairs for a report well over one `ulimit -f` block

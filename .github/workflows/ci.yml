@@ -476,12 +476,106 @@ jobs:
           # the defect class is uncovered.
           IMGDEDUP_REQUIRE_TRASH_CHECK: ${{ runner.os != 'macOS' && '1' || '' }}
 
+  # Test coverage (ADR-0023; the floor ADR-0005 promised). Linux only: one
+  # instrumented run of the whole suite. The floor is enforced HERE, by
+  # cargo-llvm-cov, so the gate never depends on a third party; Codecov only
+  # displays the result (badge, PR comment, history), and its own statuses are
+  # informational (codecov.yml). Runs when `rust` does: on code changes.
+  coverage:
+    name: coverage
+    needs: checks
+    if: needs.checks.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+      # Keep in step with the Makefile's COVERAGE_FLOOR_LINES. A floor, not a
+      # goal (ADR-0005): set below the measured baseline so ordinary changes
+      # do not trip it, and raised deliberately, never lowered to make a PR
+      # pass.
+      COVERAGE_FLOOR_LINES: "95"
+      COVERAGE_IGNORE: 'trace_test_support\.rs'
+      CARGO_LLVM_COV_VERSION: "0.9.2"
+      # sha256 of cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz v0.9.2,
+      # computed and pinned by hand: upstream publishes no checksums file or
+      # attestation for it (same reasoning as TYPOS_SHA256 above).
+      CARGO_LLVM_COV_SHA256: "8d863ab2df1fb53d4f41052b3fa4627ac003d00c46a6388ce037d17472c504ef"
+      # As in `rust`: the trash-recoverability check must not degrade silently.
+      IMGDEDUP_REQUIRE_TRASH_CHECK: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain and llvm-tools
+        run: |
+          set -euo pipefail
+          rustup toolchain install --no-self-update
+          rustup component add llvm-tools
+
+      - name: Install pinned cargo-llvm-cov
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          f="cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz"
+          curl -sfLO "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/$f"
+          echo "${CARGO_LLVM_COV_SHA256}  $f" | sha256sum -c
+          tar -xzf "$f"
+          install -m 755 ./cargo-llvm-cov "$HOME/.cargo/bin/cargo-llvm-cov"
+
+      - name: Measure coverage
+        id: measure
+        run: |
+          set -euo pipefail
+          cargo llvm-cov --ignore-filename-regex "$COVERAGE_IGNORE" \
+            --lcov --output-path lcov.info
+          {
+            echo '### Test coverage (Linux)'
+            echo
+            echo '```'
+            cargo llvm-cov report --summary-only --ignore-filename-regex "$COVERAGE_IGNORE"
+            echo '```'
+            echo
+            echo "Floor: ${COVERAGE_FLOOR_LINES}% of lines."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Display only, so a failed upload must not fail the job: that is what
+      # `continue-on-error` is for. `fail_ci_if_error` stays TRUE on purpose:
+      # with `false`, the action's own GPG signature and SHA-256 checks of the
+      # Codecov CLI it downloads only print a message, and the unverified
+      # binary then runs with the token. True makes a failed check stop the
+      # step before anything runs. A fork's PR uploads tokenless; a same-repo
+      # PR without the secret (Dependabot) fails here, harmlessly.
+      - name: Upload to Codecov
+        if: ${{ !cancelled() && steps.measure.outcome == 'success' }}
+        continue-on-error: true
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: lcov.info
+          # Only the file above, no workspace search for other reports.
+          disable_search: true
+          disable_telem: true
+          # The CLI version, pinned rather than `latest`; bumped by hand like
+          # CARGO_LLVM_COV_VERSION (the action verifies its signature).
+          version: v11.3.2
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: true
+
+      - name: Enforce the coverage floor
+        if: ${{ !cancelled() && steps.measure.outcome == 'success' }}
+        run: |
+          cargo llvm-cov report --ignore-filename-regex "$COVERAGE_IGNORE" \
+            --fail-under-lines "$COVERAGE_FLOOR_LINES" --summary-only > /dev/null \
+            || { echo "::error::line coverage is below the ${COVERAGE_FLOOR_LINES}% floor (ADR-0023); see the job summary"; exit 1; }
+          echo "line coverage is at or above ${COVERAGE_FLOOR_LINES}%"
+
   ci-gate:
     # Suffixed on a manual run for the same reason as `checks` above: this is
     # the aggregating *required* context, and a dispatched run must not be able
     # to report it for a PR head SHA.
     name: ci-gate${{ github.event_name == 'workflow_dispatch' && ' (manual)' || '' }}
-    needs: [checks, rust]
+    needs: [checks, rust, coverage]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -490,12 +584,17 @@ jobs:
           set -euo pipefail
           checks_result="${{ needs.checks.result }}"
           rust_result="${{ needs.rust.result }}"
-          echo "checks: $checks_result | rust: $rust_result"
+          coverage_result="${{ needs.coverage.result }}"
+          echo "checks: $checks_result | rust: $rust_result | coverage: $coverage_result"
           if [[ "$checks_result" == "failure" || "$checks_result" == "cancelled" ]]; then
             echo "::error::checks job did not succeed"; exit 1
           fi
           if [[ "$rust_result" == "failure" || "$rust_result" == "cancelled" ]]; then
             echo "::error::Rust checks failed"; exit 1
+          fi
+          # Skipped, like `rust`, when no code changed (ADR-0023).
+          if [[ "$coverage_result" == "failure" || "$coverage_result" == "cancelled" ]]; then
+            echo "::error::coverage failed or is below the floor"; exit 1
           fi
           # success or skipped (docs/chore-only) both pass the gate
           echo "ci-gate passed"

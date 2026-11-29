@@ -32,7 +32,9 @@ before anything merges.
 - Write a failing test, make it pass with the minimum code, then refactor.
 - Every acceptance criterion maps to a meaningful, asserting test.
 - A coverage threshold is enforced once the stack exists (set in Phase 2); it is
-  a floor, not a substitute for meaningful assertions.
+  a floor, not a substitute for meaningful assertions. *(Set 2026-11-29 by
+  [ADR-0023](0023-test-coverage-floor-and-reporting.md): 95% of lines, Linux,
+  enforced by CI's `coverage` job.)*
 - Difficulty writing a test is treated as a design signal (consult the architect).
 
 ### Security gate (required before every merge)

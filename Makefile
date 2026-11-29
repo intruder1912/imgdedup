@@ -79,8 +79,11 @@ release-preflight: ## Rehearse the assets job's build/package steps locally (nee
 	scripts/release-preflight.sh
 
 # ── Coverage (not in the blocking validate path) ──────────────────────────────
-# NOTE: enforced coverage floor is deferred; see TASK-0301 Deviation note in
-# docs/planning/tasks/TASK-0301-crate-scaffold-cli-surface-toolchain.md
+# The floor (deferred by TASK-0301) is set by ADR-0023 and enforced in CI.
 
-coverage: ## Measure test coverage with cargo-llvm-cov (requires: cargo install cargo-llvm-cov)
-	cargo llvm-cov --all-features
+# Keep in step with ci.yml's `coverage` job (COVERAGE_FLOOR_LINES), ADR-0023.
+COVERAGE_FLOOR_LINES ?= 95
+COVERAGE_IGNORE := trace_test_support\.rs
+
+coverage: ## Measure test coverage and enforce the line floor (requires: brew install cargo-llvm-cov, or cargo install cargo-llvm-cov; rustup component add llvm-tools)
+	cargo llvm-cov --ignore-filename-regex '$(COVERAGE_IGNORE)' --fail-under-lines $(COVERAGE_FLOOR_LINES)
