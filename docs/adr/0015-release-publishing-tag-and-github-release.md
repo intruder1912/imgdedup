@@ -296,6 +296,9 @@ moves — only the ephemeral runner checkout is patched — while published
 binaries self-report correctly. The build cannot use `--locked`, since the
 stamp makes `Cargo.lock`'s own `imgdedup` entry stale by construction; cargo
 rewrites just that one entry, leaving every dependency pin untouched.
+*(superseded 2026-11-29 — see the
+[locked release builds amendment](#amendment-2026-11-29--locked-release-builds-issue-154):
+the lock entry is stamped too and the build is `--locked`.)*
 
 **Workflow mechanics — publish, then a gated matrix job uploads, in the same
 run.** The `release` job now diffs `git tag --list 'v*'` before and after
@@ -769,6 +772,22 @@ and for the repair path.
   releasable merge. Its failure modes up to the publish step all leave a draft,
   so nothing public is at risk until that step. `make release-dry-run` still
   previews the version and notes.
+
+## Amendment 2026-11-29 — locked release builds (issue #154)
+
+Supersedes the sentence in the 2026-08-02 amendment that "the build cannot use
+`--locked`". `scripts/build-release-artifact.sh` now stamps the release version
+into `Cargo.lock`'s own `imgdedup` entry as well as `Cargo.toml` (same
+transient, runner-checkout-only rule), asserts that entry took the stamp, and
+builds with `cargo build --release --locked`. CI's `clippy`, `test` and
+coverage runs, and `scripts/validate.sh`, are `--locked` too.
+
+**Why:** cargo-deny audits the committed `Cargo.lock`. Without `--locked`, a
+lockfile that had drifted from `Cargo.toml` would be re-resolved silently on
+the runner, and the published binaries could contain dependency versions no
+check ever saw. With it, drift fails CI before merge and fails the release
+build if it ever reached one; the only lockfile line that may differ from the
+audited commit is the root package's own version.
 
 ## Links
 

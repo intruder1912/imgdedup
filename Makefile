@@ -45,7 +45,7 @@ build: ## Build the binary (debug)
 	cargo build
 
 test: ## Run all Rust tests
-	cargo test
+	cargo test --locked
 
 deny: ## Audit dependencies (advisories/licenses/bans/sources; needs: brew install cargo-deny / cargo install cargo-deny --locked; CI's version is set by the cargo-deny-action pin in security.yml)
 	cargo deny check
@@ -67,7 +67,7 @@ fmt: ## Check Rust formatting (use `cargo fmt` to auto-fix)
 	cargo fmt --check
 
 lint: ## Run clippy with warnings-as-errors
-	cargo clippy --all-targets -- -D warnings
+	cargo clippy --locked --all-targets -- -D warnings
 
 # ── Release (see docs/process/release.md, ADR-0015) ───────────────────────────
 
@@ -86,4 +86,4 @@ COVERAGE_FLOOR_LINES ?= 95
 COVERAGE_IGNORE := trace_test_support\.rs
 
 coverage: ## Measure test coverage and enforce the line floor (requires: brew install cargo-llvm-cov, or cargo install cargo-llvm-cov; rustup component add llvm-tools)
-	cargo llvm-cov --ignore-filename-regex '$(COVERAGE_IGNORE)' --fail-under-lines $(COVERAGE_FLOOR_LINES)
+	cargo llvm-cov --locked --ignore-filename-regex '$(COVERAGE_IGNORE)' --fail-under-lines $(COVERAGE_FLOOR_LINES)

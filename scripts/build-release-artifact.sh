@@ -19,7 +19,7 @@
 #            <arch>-unknown-linux-musl target on its <arch>-unknown-linux-gnu
 #            host (same CPU, other libc; ADR-0022). This script never builds
 #            for another architecture.
-#   version  SemVer to stamp into Cargo.toml and assert in `-V` output,
+#   version  SemVer to stamp into Cargo.toml and Cargo.lock, and assert in `-V` output,
 #            without a leading 'v' (e.g. 1.2.3).
 #   tag      Release tag used only in the archive's filename stem, e.g.
 #            v1.2.3 or a preflight/<sha> placeholder — never parsed or
@@ -96,20 +96,32 @@ fi
 # process never commits a bump back to `main` (ADR-0015). This rewrite must
 # only ever touch a disposable checkout: release.yml's ephemeral runner, or
 # (locally) the throwaway git-worktree release-preflight.sh builds in. Never
-# run this script against your own working tree's Cargo.toml directly.
+# run this script against your own working tree: it rewrites Cargo.toml and
+# (below) Cargo.lock in place.
 test "$(grep -c '^version = ' Cargo.toml)" -eq 1
 sed -e "s/^version = .*/version = \"$version\"/" Cargo.toml >Cargo.toml.stamped
 mv Cargo.toml.stamped Cargo.toml
 grep -qx "version = \"$version\"" Cargo.toml
 
-# Not --locked: the stamp above makes Cargo.lock's own `imgdedup` entry stale
-# by design; cargo rewrites just that one entry, leaving every dependency pin
-# untouched.
+# The same stamp for Cargo.lock's own `imgdedup` entry (the `version` line
+# right after `name = "imgdedup"`), so the build below can be --locked
+# (issue #154): cargo then refuses to re-resolve anything, and the binary is
+# built from exactly the dependency pins cargo-deny audited. Without this the
+# stamp leaves that one entry stale and --locked fails on it.
+test "$(grep -cx 'name = "imgdedup"' Cargo.lock)" -eq 1
+awk -v v="$version" '
+  stamp && /^version = / { print "version = \"" v "\""; stamp = 0; next }
+  { print }
+  $0 == "name = \"imgdedup\"" { stamp = 1 }
+' Cargo.lock >Cargo.lock.stamped
+mv Cargo.lock.stamped Cargo.lock
+grep -A1 -x 'name = "imgdedup"' Cargo.lock | grep -qx "version = \"$version\""
+
 if [ -n "$cross_libc" ]; then
-  cargo build --release --target "$target"
+  cargo build --release --locked --target "$target"
   bin_dir="target/$target/release"
 else
-  cargo build --release
+  cargo build --release --locked
   bin_dir="target/release"
 fi
 

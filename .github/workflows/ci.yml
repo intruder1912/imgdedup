@@ -461,10 +461,10 @@ jobs:
         run: cargo fmt --check
 
       - name: cargo clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: cargo test
-        run: cargo test
+        run: cargo test --locked
         env:
           # AC-3 proves a trashed file is recoverable via the platform trash
           # listing, which the `trash` crate supports only on Linux and
@@ -528,7 +528,7 @@ jobs:
         id: measure
         run: |
           set -euo pipefail
-          cargo llvm-cov --ignore-filename-regex "$COVERAGE_IGNORE" \
+          cargo llvm-cov --locked --ignore-filename-regex "$COVERAGE_IGNORE" \
             --lcov --output-path lcov.info
           # In the log as well as the job summary: the summary is not
           # readable through the API.
