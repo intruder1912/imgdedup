@@ -824,6 +824,48 @@ provenance (`actions/attest-build-provenance` in the legs, which needs
 `id-token`/`attestations: write`) would cut against this change's goal of a
 token-free build job; it is tracked separately in issue #156.
 
+## Amendment 2026-11-29 — build provenance, created in the `upload` job (issue #156)
+
+The immutable-release attestation proves *which files were published* for a tag.
+It does not say *what built them*. Each archive now also carries signed SLSA
+build provenance (`actions/attest` v4, SHA-pinned), binding its SHA-256 to this
+workflow file, the run, and the commit the run is attributed to. Users verify it
+with `gh attestation verify <file> -R intruder1912/imgdedup --signer-workflow
+intruder1912/imgdedup/.github/workflows/release.yml@refs/heads/main
+--deny-self-hosted-runners`.
+
+**Where:** in the `upload` job, after its exact-set check and before anything is
+uploaded, not in the `assets` legs. The textbook pattern attests inside the
+build job, but that hands `id-token: write` and `attestations: write` back to
+jobs that run every dependency's build script, undoing the read-only legs of the
+amendment above (owner decision). The `upload` job compiles nothing; it now
+holds those two permissions with `contents: write`. (`artifact-metadata: write`,
+which the action's README lists, is only used with `push-to-registry`, so it is
+not granted.) A failed attestation leaves the draft without assets, so `publish`
+refuses it.
+
+**Checked before publishing:** `publish` runs `gh attestation verify` on every
+archive with `--signer-workflow …/release.yml@refs/heads/main` (every legitimate
+release run signs as `main`; dispatches from other refs are refused) and
+`--deny-self-hosted-runners`, next to its checksum checks, while the release can
+still be refused.
+
+**What it proves, and what it does not.** That an archive with this exact digest
+was attested by this repository's `release.yml` in a specific run — so it did
+not come from anywhere else, such as a fork, a hand upload, another workflow, or
+`release.yml` run from another branch. It does not prove that the bytes came
+from the leg that claims them: the `upload` job attests what the legs handed
+over. A leg compromised through a dependency could still hand over a tampered
+archive (see "What this does not protect" above), and it would be attested like
+any other. Nor does it prove the code is free of defects. One more caveat: on a
+`workflow_run`-triggered run, and on a repair dispatch, the provenance's source
+commit is the run's `github.sha` — `main`'s tip when the event fired or the
+dispatch was made — and its source ref is always `refs/heads/main`, never the
+tag. The legs build the release tag's commit. On `workflow_run` the two are
+normally the same, but need not be when merges land in quick succession; on a
+repair they differ whenever anything merged after the tag was cut. The tag
+remains the authoritative record of what was built.
+
 ## Links
 
 - [semantic-release configuration](https://semantic-release.gitbook.io/semantic-release/usage/configuration)

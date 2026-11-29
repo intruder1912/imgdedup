@@ -635,6 +635,12 @@ jobs:
       # to repair). `--clobber`, replacing an asset on a re-run, only works
       # while the release is a draft; `publish` locks it afterwards.
       contents: write
+      # Build provenance (issue #156): mint the OIDC token Sigstore signs
+      # with, and store the attestation. Held here rather than in the
+      # `assets` legs, which run dependency build scripts and so hold no
+      # write-capable token at all (issue #157).
+      id-token: write
+      attestations: write
     env:
       REPO: ${{ github.repository }}
       TAG: ${{ needs.release.outputs.tag }}
@@ -646,10 +652,8 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/assets
 
-      - name: Upload the archives and checksums to the draft release
+      - name: Check the legs handed over exactly the expected files
         env:
-          # Only this step sees the write token, not the artifact action.
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DIR: ${{ runner.temp }}/assets
         run: |
           set -euo pipefail
@@ -670,6 +674,31 @@ jobs:
             diff <(echo "$expected") <(echo "$actual") || true
             exit 1
           fi
+
+      # Signed SLSA build provenance for each archive (issue #156): binds its
+      # SHA-256 to this workflow file, this run and the commit it ran on.
+      # Before the upload, so a failure here leaves the draft without assets
+      # and `publish` refuses it. The globs match exactly the archives the
+      # step above has just proved are the only files present.
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/assets/imgdedup-*.tar.gz
+            ${{ runner.temp }}/assets/imgdedup-*.zip
+
+      - name: Upload the archives and checksums to the draft release
+        env:
+          # Only this step sees the token through the environment.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIR: ${{ runner.temp }}/assets
+        run: |
+          set -euo pipefail
+          cd "$DIR"
+          files=()
+          for leg in $EXPECTED; do
+            files+=("imgdedup-$TAG-$leg" "imgdedup-$TAG-$leg.sha256")
+          done
           gh release upload "$TAG" "${files[@]}" --repo "$REPO" --clobber
 
   # The last step of a release, and the only one that cannot be undone. With
@@ -734,6 +763,16 @@ jobs:
           cd "$dir"
           for f in *.sha256; do
             sha256sum -c "$f"
+          done
+
+          # Every archive carries build provenance signed by this repository's
+          # release workflow, run from `main` on a GitHub-hosted runner (issue
+          # #156) — the check users run, made here while the release can still
+          # be refused. Every legitimate release run signs as refs/heads/main.
+          for leg in $EXPECTED; do
+            gh attestation verify "imgdedup-$TAG-$leg" --repo "$REPO" \
+              --signer-workflow "$REPO/.github/workflows/release.yml@refs/heads/main" \
+              --deny-self-hosted-runners
           done
 
       - name: Publish the release
