@@ -401,6 +401,8 @@ jobs:
       # build.
       - name: Check the toolchain is native to the runner
         if: runner.arch == 'ARM64'
+        # bash on every OS: Windows' default `run:` shell is PowerShell.
+        shell: bash
         run: |
           host="$(rustc -vV | sed -n 's/^host: //p')"
           echo "host toolchain: $host"
