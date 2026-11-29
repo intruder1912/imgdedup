@@ -663,7 +663,9 @@ than `--timings`, which the PRD itself carves out. Two entries still need
 reasoning rather than a bare verdict.
 
 **#7 — apply skip lines: classified as genuine failure, deliberately as a
-whole.** `SkipReason` has ten variants, and this decision was first drafted
+whole.** `SkipReason` has ten variants (twelve since issue #163 added
+`PathChanged`/`KeeperPathChanged`, both failures, so on stderr — the
+classification below is unchanged), and this decision was first drafted
 against six of them — `Unverifiable`, `RemovalFailed` and
 `KeeperInRemovableSet` (an internal-invariant breach) are unambiguous failures;
 `ContentChanged` and `NotARegularFile` are TOCTOU events AC-17 explicitly calls

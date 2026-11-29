@@ -1683,3 +1683,26 @@ or piping stdout; and `--json`. Ruling 5 of the Amendment 2026-08-06 and the
 **Not folded into the body:** nothing to fold. §9's note on the reserved
 criteria now says that AC-33..AC-37 are withdrawn and not reused. There is no
 `--no-pager` flag, and `$PAGER` is not read.
+
+## Amendment 2026-11-29 — re-validation also checks the path (product-owner ruling, issue #163)
+
+FR-16 lists what is re-checked about the *file* at apply time; it did not
+require that the *path* still leads to that file. The 2026-11-29 security
+review found that gap (ADR-0008, consequence note "a fifth check"). Added:
+
+- **FR-16a:** Immediately before a removal, both the non-keeper's path and its
+  keeper's path still lead to where the scan found them: no directory on either
+  path, including the scan root, has been moved or replaced by a link (or, on
+  Windows, a junction) since the scan. Under `--follow-symlinks` only the scan
+  root is checked, since that flag trusts links inside the tree. A file whose
+  path fails is skipped with a reason, with the non-keeper and keeper cases
+  reported separately; a path that cannot be resolved at all fails closed and
+  is reported as "could not be re-verified".
+- **AC-17a (FR-16a, NFR-6):** Given a directory on a non-keeper's path — or on
+  its keeper's path — that is replaced by a link between the scan and the
+  apply, when `--apply` (or `--apply --delete`) runs, then that non-keeper is
+  skipped with the path-changed reason (non-keeper or keeper variant) and
+  nothing is removed for it; the rest of the run proceeds.
+
+The hard-link-since-scan check (ADR-0008 check 4) remains covered through
+FR-17 and is not restated here.

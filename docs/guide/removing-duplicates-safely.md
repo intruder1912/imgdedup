@@ -110,6 +110,14 @@ before touching it:
 - The file and its keeper are still two different files on disk — not the same
   physical file (which would mean a hard link to the keeper was created since the
   scan; removing it would be removing the keeper by another name).
+- The paths of both the file and its keeper still lead to the same place as
+  when they were scanned: no directory on the way — including the scan root you
+  named — has been replaced by a symbolic link (or, on Windows, a junction), or
+  otherwise made to lead somewhere else, since the scan.
+  Without this check, a removal could land on a different file than the one
+  the scan showed you. With
+  `--follow-symlinks`, links *inside* the tree are trusted, because you asked to
+  follow them; the scan root is still checked.
 
 If any of that cannot be proven — including if it cannot even be checked, for
 example because of a read error — the file is **left untouched** rather than
@@ -121,14 +129,15 @@ apply — a long scan over a large library, a sync client writing in the
 background, an editor saving over a file. That is the realistic case, and it is
 handled: the file is skipped and reported rather than removed.
 
-It is not a guarantee against something deliberately racing the tool. The checks
-all happen on files `imgdedup` has open, but the removal itself has to name the
+It is not a guarantee against something deliberately racing the tool. The
+checks above catch a tree that was changed at any point before the last check,
+including on purpose (except links inside the tree under `--follow-symlinks`,
+which that flag trusts). But the removal itself has to name the
 file by path, because that is the only thing the operating system's trash
 accepts. In the moment between the last check and that call, a path can in
-principle be re-pointed at something else. The window is a single step rather
-than the whole comparison, and nothing in it can cost you the file being
-kept — its path is never handed to the removal step at all — but it is honest to
-say it exists rather than to claim concurrency safety the tool cannot offer.
+principle be re-pointed at something else. The window is a brief gap rather than the whole comparison, but it exists, and
+the tool does not claim to be safe against a deliberate race. Don't run
+`--apply` on a tree that someone else can change while it runs.
 
 ### What a skip looks like
 
@@ -158,7 +167,9 @@ The reasons you may see:
 | `the file to keep is missing or unusable` | The group's keeper is gone or no longer a regular file. Removing the candidate could destroy the last remaining copy, so it is refused. |
 | `content changed since the scan` | The file no longer matches its keeper byte for byte. Something modified it after it was scanned. |
 | `now hard-linked to the file being kept` | The file became a hard link to its keeper since the scan. It and the keeper are the same physical file now, so removing it would remove the keeper too. |
-| `could not be re-verified: <detail>` | The safety check itself could not complete (an I/O error while re-checking). Fails closed: no removal. |
+| `a directory on its path changed since the scan (moved, or replaced by a link)` | A directory on the way to the file, or the scan root itself, now leads somewhere else than when it was scanned. Removing "this path" could remove a different file, so nothing is removed. |
+| `a directory on the kept file's path changed since the scan (moved, or replaced by a link)` | The same, for the file being kept: it is no longer the copy the scan chose, so the candidate is not removed. |
+| `could not be re-verified: <detail>` | The safety check itself could not complete (an I/O error while re-checking, or a path the system could not resolve — some virtual or RAM-disk drives on Windows refuse to). Fails closed: no removal. |
 | `removal failed: <detail>` | The check passed, but the actual trash/delete call failed (see [when trash is not available](#when-trash-is-not-available) below). |
 
 ## Idempotence: re-running is a no-op

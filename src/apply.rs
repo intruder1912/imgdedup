@@ -14,7 +14,8 @@
 //!
 //! **Removal is by path, and that has two consequences.** It is the only
 //! interface the OS trash offers, so a single unavoidable gap remains between
-//! the last check and the removal itself (see `revalidate`). It also means the
+//! the last check — the [`PathGuard`] re-check that follows `revalidate` — and
+//! the removal itself. It also means the
 //! trash path is the looser of the two: `fs::remove_file` refuses a directory,
 //! while the OS trash would happily accept one if a directory were swapped in
 //! during that gap.
@@ -146,6 +147,14 @@ pub enum SkipReason {
     /// created since the scan). Removing it would delete one of the keeper's
     /// own names (FR-17).
     SameFileAsKeeper,
+    /// A directory on the candidate's path changed since the scan: the path
+    /// no longer resolves to where it was scanned (a directory moved, or
+    /// replaced by a symbolic link or junction), so removing "this path" could
+    /// remove a different file. Issue #163; see [`PathGuard`].
+    PathChanged,
+    /// The same, for the file being kept: it no longer resolves to where the
+    /// scan found it, so it is not the copy the scan chose to keep.
+    KeeperPathChanged,
     /// Re-validation itself could not be completed (an I/O error while
     /// comparing). Fail closed: no removal.
     Unverifiable(String),
@@ -175,6 +184,14 @@ impl fmt::Display for SkipReason {
             SkipReason::SameFileAsKeeper => {
                 write!(f, "now hard-linked to the file being kept")
             }
+            SkipReason::PathChanged => write!(
+                f,
+                "a directory on its path changed since the scan (moved, or replaced by a link)"
+            ),
+            SkipReason::KeeperPathChanged => write!(
+                f,
+                "a directory on the kept file's path changed since the scan (moved, or replaced by a link)"
+            ),
             SkipReason::Unverifiable(e) => write!(f, "could not be re-verified: {e}"),
             SkipReason::RemovalFailed(e) => write!(f, "removal failed: {e}"),
         }
@@ -247,10 +264,11 @@ fn revalidate(keeper: &Path, candidate: &Path) -> Result<(), SkipReason> {
     // open file its metadata and identity keeps all four checks consistent.
     //
     // A residual window remains and cannot be closed: between the last check
-    // and the `remove` call — which is by path, because that is the only
-    // interface the OS trash offers — the path can still be re-pointed. What
-    // this narrows it to is that single gap, rather than spanning a whole
-    // byte-for-byte comparison of a possibly multi-gigabyte file.
+    // (the `PathGuard` re-check `apply` runs after this function) and the
+    // `remove` call — which is by path, because that is the only interface
+    // the OS trash offers — the path can still be re-pointed. What this
+    // narrows it to is that gap, rather than spanning a whole byte-for-byte
+    // comparison of a possibly multi-gigabyte file.
 
     // symlink_metadata, not metadata: a symlink swapped in since the scan must
     // be detected, not followed (ADR-0008). This is also the only check that
@@ -312,6 +330,152 @@ fn revalidate(keeper: &Path, candidate: &Path) -> Result<(), SkipReason> {
     }
 }
 
+/// Where each scan root resolved to when the run started, so a removal can
+/// prove its path still leads where the scan went (issue #163).
+///
+/// [`revalidate`] checks the file at the end of a path; this checks the path
+/// itself. Without it, a directory on the path that is moved or replaced by a
+/// symbolic link (or, on Windows, a junction) after the scan redirects the
+/// removal to a same-named file elsewhere — and the byte check cannot catch
+/// that when the keeper's content matches the redirected file.
+///
+/// Built by [`PathGuard::capture`] *before* enumeration starts: a root that
+/// resolved somewhere else by then was already that way when the scan walked
+/// it. At removal time, for the candidate and for its keeper:
+///
+/// - the scan root (the longest one containing the path, as given) must still
+///   resolve to the same real path;
+/// - without `--follow-symlinks`, the path's parent directory must resolve to
+///   exactly that real root joined with the path's as-walked remainder. A scan
+///   that does not follow links never reaches a file through one, so any link
+///   below the root was put there after the scan. With `--follow-symlinks`
+///   links inside the tree are legitimate by the user's choice, so only the
+///   root is checked.
+///
+/// Fails closed: a path under no root is refused as moved, and a path that
+/// cannot be resolved at all (some virtual or RAM-disk filesystems on Windows
+/// refuse `canonicalize`) is refused as unverifiable — never reported as
+/// "changed" when it merely could not be checked. One narrow gap remains
+/// between the last check and the removal, because removal is by path (see
+/// the module doc).
+///
+/// Not unit-tested on Windows: a swapped-in junction is caught because
+/// `canonicalize` resolves reparse points, the same as symlinks on Unix.
+pub struct PathGuard {
+    /// Each root as given, with its real path at capture time (or why it
+    /// could not be resolved).
+    roots: Vec<(PathBuf, Result<PathBuf, String>)>,
+    follow_symlinks: bool,
+}
+
+/// Why [`PathGuard::check`] refused a path.
+#[derive(Debug, PartialEq, Eq)]
+enum Displaced {
+    /// The path now leads somewhere other than where it was scanned.
+    Moved,
+    /// The path could not be resolved, so where it leads is unknown.
+    Unresolvable(String),
+    /// The same, because something on the path does not exist (any more).
+    Missing(String),
+}
+
+impl PathGuard {
+    /// Resolve every scan root now. Call before enumeration.
+    pub fn capture(roots: &[PathBuf], follow_symlinks: bool) -> Self {
+        Self {
+            roots: roots
+                .iter()
+                .map(|r| (r.clone(), fs::canonicalize(r).map_err(|e| e.to_string())))
+                .collect(),
+            follow_symlinks,
+        }
+    }
+
+    /// Whether `path` still leads to where the scan found it.
+    fn check(&self, path: &Path) -> Result<(), Displaced> {
+        let unresolvable = |what: &Path, e: &io::Error| {
+            let msg = format!("could not resolve {}: {e}", what.display());
+            if e.kind() == io::ErrorKind::NotFound {
+                Displaced::Missing(msg)
+            } else {
+                Displaced::Unresolvable(msg)
+            }
+        };
+        let Some((given, real_root)) = self
+            .roots
+            .iter()
+            .filter(|(given, _)| path.starts_with(given))
+            .max_by_key(|(given, _)| given.components().count())
+        else {
+            return Err(Displaced::Moved);
+        };
+        let real_root = real_root.as_ref().map_err(|e| {
+            Displaced::Unresolvable(format!("could not resolve {}: {e}", given.display()))
+        })?;
+        let now = fs::canonicalize(given).map_err(|e| unresolvable(given, &e))?;
+        if now != *real_root {
+            return Err(Displaced::Moved);
+        }
+        if self.follow_symlinks {
+            return Ok(());
+        }
+        let expected = expected_parent(given, real_root, path).ok_or(Displaced::Moved)?;
+        let parent = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let actual = fs::canonicalize(parent).map_err(|e| unresolvable(parent, &e))?;
+        if actual == expected {
+            Ok(())
+        } else {
+            Err(Displaced::Moved)
+        }
+    }
+
+    /// Both paths of a removal. The keeper is checked first so the
+    /// candidate's check is the one nearest the removal; if both fail, the
+    /// candidate's own problem is the one reported.
+    ///
+    /// `before_revalidate`: on the first run, a path that merely no longer
+    /// exists is let through, so `revalidate` reports it with its routine
+    /// reason (`Vanished` / `KeeperUnusable`) rather than as unverifiable.
+    fn check_pair(
+        &self,
+        keeper: &Path,
+        candidate: &Path,
+        before_revalidate: bool,
+    ) -> Result<(), SkipReason> {
+        let settle = |r: Result<(), Displaced>| match r {
+            Err(Displaced::Missing(_)) if before_revalidate => Ok(()),
+            Err(Displaced::Missing(e)) => Err(Displaced::Unresolvable(e)),
+            other => other,
+        };
+        let keeper = settle(self.check(keeper));
+        match settle(self.check(candidate)) {
+            Err(Displaced::Moved) => return Err(SkipReason::PathChanged),
+            Err(Displaced::Unresolvable(e) | Displaced::Missing(e)) => {
+                return Err(SkipReason::Unverifiable(e));
+            }
+            Ok(()) => {}
+        }
+        match keeper {
+            Ok(()) => Ok(()),
+            Err(Displaced::Moved) => Err(SkipReason::KeeperPathChanged),
+            Err(Displaced::Unresolvable(e) | Displaced::Missing(e)) => Err(
+                SkipReason::Unverifiable(format!("the kept file's path: {e}")),
+            ),
+        }
+    }
+}
+
+/// The real directory `path`'s parent must resolve to: the real root joined
+/// with the part of `path` below the root as given. `None` if `path` is not
+/// under `given`.
+fn expected_parent(given: &Path, real_root: &Path, path: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(given).ok()?;
+    real_root.join(rest).parent().map(Path::to_path_buf)
+}
+
 fn unverifiable(e: io::Error) -> SkipReason {
     SkipReason::Unverifiable(e.to_string())
 }
@@ -338,6 +502,7 @@ pub enum Event<'a> {
 /// same `mode`/`remover` pair they already compute together (never
 /// [`ActionMode::DryRun`], which never reaches this function at all).
 pub fn apply(
+    guard: &PathGuard,
     groups: &[DuplicateGroup],
     mode: ActionMode,
     remover: &dyn Remover,
@@ -381,7 +546,16 @@ pub fn apply(
                 continue;
             }
 
-            if let Err(reason) = revalidate(&group.keeper.path, &candidate.path) {
+            // The path checks run twice: before the byte comparison, so a
+            // redirected path is never even opened (nor its content compared
+            // with the keeper), and again after it, right before the removal,
+            // so the window between the last check and `remove` is as small as
+            // removal by path allows (issue #163).
+            let checked = guard
+                .check_pair(&group.keeper.path, &candidate.path, true)
+                .and_then(|()| revalidate(&group.keeper.path, &candidate.path))
+                .and_then(|()| guard.check_pair(&group.keeper.path, &candidate.path, false));
+            if let Err(reason) = checked {
                 on_event(Event::Skipped(&candidate.path, &reason));
                 outcome.skipped.push(SkipRecord {
                     path: candidate.path.clone(),
@@ -472,6 +646,11 @@ mod tests {
         FileRec::new_for_test(path.to_path_buf(), size, None)
     }
 
+    /// The guard `main.rs` builds, for a scan rooted at the test's tempdir.
+    fn guard(dir: &tempfile::TempDir) -> PathGuard {
+        PathGuard::capture(&[dir.path().to_path_buf()], false)
+    }
+
     fn group(keeper: &Path, removable: &[&Path]) -> DuplicateGroup {
         DuplicateGroup {
             keeper: rec(keeper),
@@ -491,6 +670,7 @@ mod tests {
 
         let mock = MockRemover::new();
         let out = apply(
+            &guard(&dir),
             &[group(&keeper, &[&dup1, &dup2])],
             ActionMode::Trash,
             &mock,
@@ -521,7 +701,7 @@ mod tests {
         fs::remove_file(&dup).unwrap();
 
         let mock = MockRemover::new();
-        let out = apply(&[g], ActionMode::Trash, &mock, &mut |_| {});
+        let out = apply(&guard(&dir), &[g], ActionMode::Trash, &mock, &mut |_| {});
 
         assert!(out.removed.is_empty());
         assert_eq!(out.skipped.len(), 1);
@@ -540,7 +720,7 @@ mod tests {
         write(&dir, "dup.jpg", b"CHANGED!");
 
         let mock = MockRemover::new();
-        let out = apply(&[g], ActionMode::Trash, &mock, &mut |_| {});
+        let out = apply(&guard(&dir), &[g], ActionMode::Trash, &mock, &mut |_| {});
 
         assert!(out.removed.is_empty());
         assert_eq!(out.skipped[0].reason, SkipReason::ContentChanged);
@@ -559,7 +739,7 @@ mod tests {
         fs::remove_file(&keeper).unwrap();
 
         let mock = MockRemover::new();
-        let out = apply(&[g], ActionMode::Trash, &mock, &mut |_| {});
+        let out = apply(&guard(&dir), &[g], ActionMode::Trash, &mock, &mut |_| {});
 
         assert_eq!(out.skipped[0].reason, SkipReason::KeeperUnusable);
         assert!(dup.exists(), "the last copy must survive");
@@ -578,6 +758,7 @@ mod tests {
 
         let mock = MockRemover::failing_on(vec![stubborn.clone()]);
         let out = apply(
+            &guard(&dir),
             &[group(&keeper, &[&stubborn, &ordinary])],
             ActionMode::Trash,
             &mock,
@@ -606,11 +787,17 @@ mod tests {
         let dup = write(&dir, "dup.jpg", b"DUPE");
         let groups = vec![group(&keeper, &[&dup])];
 
-        let first = apply(&groups, ActionMode::Trash, &MockRemover::new(), &mut |_| {});
+        let first = apply(
+            &guard(&dir),
+            &groups,
+            ActionMode::Trash,
+            &MockRemover::new(),
+            &mut |_| {},
+        );
         assert_eq!(first.removed.len(), 1);
 
         let mock = MockRemover::new();
-        let second = apply(&groups, ActionMode::Trash, &mock, &mut |_| {});
+        let second = apply(&guard(&dir), &groups, ActionMode::Trash, &mock, &mut |_| {});
 
         assert!(second.removed.is_empty(), "nothing left to remove");
         assert_eq!(second.skipped[0].reason, SkipReason::Vanished);
@@ -625,6 +812,7 @@ mod tests {
 
         let mock = MockRemover::new();
         let out = apply(
+            &guard(&dir),
             &[group(&keeper, &[])],
             ActionMode::Trash,
             &mock,
@@ -649,7 +837,13 @@ mod tests {
         write(&dir, "changed.jpg", b"NOT THE SAME");
         fs::remove_file(&gone).unwrap();
 
-        let out = apply(&[g], ActionMode::Trash, &MockRemover::new(), &mut |_| {});
+        let out = apply(
+            &guard(&dir),
+            &[g],
+            ActionMode::Trash,
+            &MockRemover::new(),
+            &mut |_| {},
+        );
 
         assert_eq!(out.removed.len() + out.skipped.len(), 3);
         assert_eq!(out.removed, vec![ok]);
@@ -684,7 +878,13 @@ mod tests {
         let g = group(&keeper, &[&changed, &ok]);
         write(&dir, "changed.jpg", b"TAMPERED");
 
-        let out = apply(&[g], ActionMode::Delete, &DeleteRemover, &mut |_| {});
+        let out = apply(
+            &guard(&dir),
+            &[g],
+            ActionMode::Delete,
+            &DeleteRemover,
+            &mut |_| {},
+        );
 
         assert_eq!(out.removed, vec![ok.clone()], "the valid duplicate goes");
         assert!(!ok.exists(), "and it is really gone");
@@ -712,7 +912,7 @@ mod tests {
         symlink(&keeper, &dup).expect("symlink creatable");
 
         let mock = MockRemover::new();
-        let out = apply(&[g], ActionMode::Trash, &mock, &mut |_| {});
+        let out = apply(&guard(&dir), &[g], ActionMode::Trash, &mock, &mut |_| {});
 
         assert_eq!(
             out.skipped[0].reason,
@@ -736,7 +936,7 @@ mod tests {
         g.removable.push(rec(&keeper));
 
         let mock = MockRemover::new();
-        let out = apply(&[g], ActionMode::Trash, &mock, &mut |_| {});
+        let out = apply(&guard(&dir), &[g], ActionMode::Trash, &mock, &mut |_| {});
 
         assert_eq!(out.removed, vec![dup], "the genuine duplicate still goes");
         assert_eq!(
@@ -765,6 +965,7 @@ mod tests {
 
         let mut seen: Vec<String> = Vec::new();
         let out = apply(
+            &guard(&dir),
             &[g],
             ActionMode::Trash,
             &MockRemover::new(),
@@ -795,11 +996,345 @@ mod tests {
         fs::hard_link(&keeper, &dup).expect("hard link creatable");
 
         let mock = MockRemover::new();
-        let out = apply(&[g], ActionMode::Trash, &mock, &mut |_| {});
+        let out = apply(&guard(&dir), &[g], ActionMode::Trash, &mock, &mut |_| {});
 
         assert_eq!(out.skipped[0].reason, SkipReason::SameFileAsKeeper);
         assert!(mock.calls().is_empty());
         assert!(dup.exists() && keeper.exists());
+    }
+
+    // ── Issue #163: a path that no longer resolves to where it was scanned ──
+
+    #[cfg(unix)]
+    fn swap_for_symlink(dir: &Path, target: &Path) {
+        let old = dir.with_extension("old");
+        fs::rename(dir, &old).unwrap();
+        std::os::unix::fs::symlink(target, dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_candidate_whose_parent_directory_was_swapped_for_a_link() {
+        // The scan saw `root/sub/secret.jpg`; by apply time `root/sub` is a
+        // link to a directory outside the scan root holding a file of the same
+        // name and content. Removing "root/sub/secret.jpg" would remove that
+        // file instead — the byte check passes, because the keeper matches.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        for d in [&root, &root.join("sub"), &outside] {
+            fs::write(
+                d.join(if *d == root { "keep.jpg" } else { "secret.jpg" }),
+                b"DUPE",
+            )
+            .unwrap();
+        }
+        let keeper = root.join("keep.jpg");
+        let cand = root.join("sub").join("secret.jpg");
+        let g = guard_for(&root, false);
+        swap_for_symlink(&root.join("sub"), &outside);
+
+        let out = apply(
+            &g,
+            &[group(&keeper, &[&cand])],
+            ActionMode::Delete,
+            &DeleteRemover,
+            &mut |_| {},
+        );
+
+        assert!(
+            out.removed.is_empty(),
+            "nothing may be removed; got {out:?}"
+        );
+        assert_eq!(out.skipped[0].reason, SkipReason::PathChanged);
+        assert!(
+            outside.join("secret.jpg").exists(),
+            "the file outside the scan root survives"
+        );
+        assert!(root.join("sub.old").join("secret.jpg").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_candidate_when_the_scan_root_itself_was_swapped_for_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        for d in [&root, &outside] {
+            fs::write(d.join("keep.jpg"), b"DUPE").unwrap();
+            fs::write(d.join("dup.jpg"), b"DUPE").unwrap();
+        }
+        let g = guard_for(&root, false);
+        swap_for_symlink(&root, &outside);
+        let mock = MockRemover::new();
+
+        let out = apply(
+            &g,
+            &[group(&root.join("keep.jpg"), &[&root.join("dup.jpg")])],
+            ActionMode::Trash,
+            &mock,
+            &mut |_| {},
+        );
+
+        assert_eq!(out.skipped[0].reason, SkipReason::PathChanged);
+        assert!(mock.calls().is_empty());
+        assert!(outside.join("dup.jpg").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_candidate_whose_keeper_path_was_swapped_for_a_link() {
+        // The candidate itself is in place, but the keeper it is about to be
+        // compared with now resolves elsewhere: "the copy we keep" is no longer
+        // the file the scan chose, so nothing is removed.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(root.join("k")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(root.join("k").join("keep.jpg"), b"DUPE").unwrap();
+        fs::write(outside.join("keep.jpg"), b"DUPE").unwrap();
+        fs::write(root.join("dup.jpg"), b"DUPE").unwrap();
+        let g = guard_for(&root, false);
+        swap_for_symlink(&root.join("k"), &outside);
+        let mock = MockRemover::new();
+
+        let out = apply(
+            &g,
+            &[group(
+                &root.join("k").join("keep.jpg"),
+                &[&root.join("dup.jpg")],
+            )],
+            ActionMode::Trash,
+            &mock,
+            &mut |_| {},
+        );
+
+        assert_eq!(out.skipped[0].reason, SkipReason::KeeperPathChanged);
+        assert!(mock.calls().is_empty());
+        assert!(root.join("dup.jpg").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn follow_symlinks_trusts_links_inside_the_tree_but_not_a_swapped_root() {
+        // With --follow-symlinks a candidate reached through a link inside the
+        // tree is legitimate (the user asked for it), so it is removed.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let real = dir.path().join("real");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&real).unwrap();
+        fs::write(root.join("keep.jpg"), b"DUPE").unwrap();
+        fs::write(real.join("dup.jpg"), b"DUPE").unwrap();
+        std::os::unix::fs::symlink(&real, root.join("link")).unwrap();
+        let keeper = root.join("keep.jpg");
+        let cand = root.join("link").join("dup.jpg");
+
+        let followed = apply(
+            &guard_for(&root, true),
+            &[group(&keeper, &[&cand])],
+            ActionMode::Trash,
+            &MockRemover::new(),
+            &mut |_| {},
+        );
+        assert_eq!(followed.removed, vec![cand.clone()]);
+
+        // Without the flag the same path is refused: a scan that does not
+        // follow links never reaches a file through one, so it was swapped in.
+        fs::write(real.join("dup.jpg"), b"DUPE").unwrap();
+        let unfollowed = apply(
+            &guard_for(&root, false),
+            &[group(&keeper, &[&cand])],
+            ActionMode::Trash,
+            &MockRemover::new(),
+            &mut |_| {},
+        );
+        assert_eq!(unfollowed.skipped[0].reason, SkipReason::PathChanged);
+
+        // And --follow-symlinks still checks the root: swap it for a link to
+        // a look-alike tree outside the scan, holding the same names.
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir_all(elsewhere.join("link")).unwrap();
+        fs::write(elsewhere.join("keep.jpg"), b"DUPE").unwrap();
+        fs::write(elsewhere.join("link").join("dup.jpg"), b"DUPE").unwrap();
+        let g = guard_for(&root, true);
+        swap_for_symlink(&root, &elsewhere);
+        let swapped = apply(
+            &g,
+            &[group(&keeper, &[&cand])],
+            ActionMode::Trash,
+            &MockRemover::new(),
+            &mut |_| {},
+        );
+        assert_eq!(swapped.skipped[0].reason, SkipReason::PathChanged);
+    }
+
+    #[test]
+    fn a_path_under_no_scan_root_is_refused() {
+        // Fail closed: apply is only ever handed paths from the scan, so a path
+        // outside every root means the bookkeeping is wrong.
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let keeper = write(&dir, "keep.jpg", b"DUPE");
+        let dup = write(&other, "dup.jpg", b"DUPE");
+        let out = apply(
+            &guard(&dir),
+            &[group(&keeper, &[&dup])],
+            ActionMode::Trash,
+            &MockRemover::new(),
+            &mut |_| {},
+        );
+        assert_eq!(out.skipped[0].reason, SkipReason::PathChanged);
+        assert!(dup.exists());
+    }
+
+    #[test]
+    fn expected_parent_handles_relative_and_file_roots() {
+        let canon = Path::new("/real/photos");
+        assert_eq!(
+            expected_parent(Path::new("."), canon, Path::new("./a/b.jpg")),
+            Some(PathBuf::from("/real/photos/a"))
+        );
+        assert_eq!(
+            expected_parent(Path::new("photos"), canon, Path::new("photos/b.jpg")),
+            Some(PathBuf::from("/real/photos"))
+        );
+        // A file given as the root: the candidate is the root itself.
+        assert_eq!(
+            expected_parent(
+                Path::new("x.jpg"),
+                Path::new("/real/x.jpg"),
+                Path::new("x.jpg")
+            ),
+            Some(PathBuf::from("/real"))
+        );
+        assert_eq!(
+            expected_parent(Path::new("a"), canon, Path::new("b/c.jpg")),
+            None
+        );
+    }
+
+    // The other side of #163: legitimate layouts must not be refused.
+
+    #[test]
+    fn nested_roots_pick_the_longest_and_still_remove() {
+        // A hidden directory named as its own root next to its parent (which
+        // `dedupe_roots` keeps): either root yields the same expectation.
+        let dir = tempfile::tempdir().unwrap();
+        let hidden = dir.path().join(".h");
+        fs::create_dir_all(&hidden).unwrap();
+        let keeper = write(&dir, "keep.jpg", b"DUPE");
+        let dup = hidden.join("dup.jpg");
+        fs::write(&dup, b"DUPE").unwrap();
+        let g = PathGuard::capture(&[dir.path().to_path_buf(), hidden.clone()], false);
+        let out = apply(
+            &g,
+            &[group(&keeper, &[&dup])],
+            ActionMode::Trash,
+            &MockRemover::new(),
+            &mut |_| {},
+        );
+        assert_eq!(out.removed, vec![dup], "skipped: {:?}", out.skipped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_root_given_through_a_symlink_still_removes() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::create_dir_all(real.join("sub")).unwrap();
+        fs::write(real.join("keep.jpg"), b"DUPE").unwrap();
+        fs::write(real.join("sub").join("dup.jpg"), b"DUPE").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let dup = link.join("sub").join("dup.jpg");
+        let out = apply(
+            &guard_for(&link, false),
+            &[group(&link.join("keep.jpg"), &[&dup])],
+            ActionMode::Trash,
+            &MockRemover::new(),
+            &mut |_| {},
+        );
+        assert_eq!(out.removed, vec![dup], "skipped: {:?}", out.skipped);
+    }
+
+    #[test]
+    fn a_directory_replaced_by_another_real_directory_is_not_refused() {
+        // The invariant is "the path still leads to the same place", not "the
+        // directory is the same object": a real directory put in place of
+        // another is inside the tree, so what it holds is fair game.
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = write(&dir, "keep.jpg", b"DUPE");
+        let sub = dir.path().join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let g = guard(&dir);
+        fs::rename(&sub, dir.path().join("sub.old")).unwrap();
+        fs::create_dir_all(&sub).unwrap();
+        let dup = sub.join("dup.jpg");
+        fs::write(&dup, b"DUPE").unwrap();
+        let out = apply(
+            &g,
+            &[group(&keeper, &[&dup])],
+            ActionMode::Trash,
+            &MockRemover::new(),
+            &mut |_| {},
+        );
+        assert_eq!(out.removed, vec![dup], "skipped: {:?}", out.skipped);
+    }
+
+    #[test]
+    fn a_root_that_could_not_be_resolved_is_unverifiable_not_changed() {
+        // Fail closed, but say why truthfully: nothing is known to have moved.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("later");
+        let g = guard_for(&root, false); // does not exist yet
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("keep.jpg"), b"DUPE").unwrap();
+        fs::write(root.join("dup.jpg"), b"DUPE").unwrap();
+        let out = apply(
+            &g,
+            &[group(&root.join("keep.jpg"), &[&root.join("dup.jpg")])],
+            ActionMode::Trash,
+            &MockRemover::new(),
+            &mut |_| {},
+        );
+        assert!(
+            matches!(&out.skipped[0].reason, SkipReason::Unverifiable(e) if e.contains("could not resolve")),
+            "got {:?}",
+            out.skipped
+        );
+        assert!(root.join("dup.jpg").exists());
+    }
+
+    #[test]
+    fn a_removed_parent_directory_is_reported_as_vanished() {
+        // A whole directory removed since the scan is the routine "already
+        // gone" case, not an unverifiable one.
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = write(&dir, "keep.jpg", b"DUPE");
+        let sub = dir.path().join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let dup = sub.join("dup.jpg");
+        fs::write(&dup, b"DUPE").unwrap();
+        let g = guard(&dir);
+        fs::remove_dir_all(&sub).unwrap();
+        let out = apply(
+            &g,
+            &[group(&keeper, &[&dup])],
+            ActionMode::Trash,
+            &MockRemover::new(),
+            &mut |_| {},
+        );
+        assert_eq!(out.skipped[0].reason, SkipReason::Vanished);
+    }
+
+    fn guard_for(root: &Path, follow_symlinks: bool) -> PathGuard {
+        PathGuard::capture(&[root.to_path_buf()], follow_symlinks)
     }
 
     // ── ADR-0017 / TASK-0338: `apply` span ────────────────────────────────
@@ -816,6 +1351,7 @@ mod tests {
         let mock = MockRemover::new();
         let out = capture(|| {
             let _ = apply(
+                &guard(&dir),
                 &[group(&keeper, &[&dup1, &dup2])],
                 ActionMode::Trash,
                 &mock,

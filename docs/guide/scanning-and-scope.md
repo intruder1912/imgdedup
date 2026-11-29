@@ -77,6 +77,15 @@ path points into another (`imgdedup --follow-symlinks A B`, where something in
 `A` links into `B`), the file is still counted once, at its real location under
 `B` — and the result does not depend on the order you list the paths in.
 
+Only follow links in a tree you control. Followed links take the scan — and
+with `--apply`, removals — wherever they point, including outside the paths you
+named. On a folder other people can write to, someone can plant a link to a
+directory of yours so that your own files show up as removable duplicates.
+Without `--follow-symlinks`, links are not followed during the scan, and a
+directory replaced by a link after the scan is refused at apply time (see
+[Re-validated at apply time](removing-duplicates-safely.md#re-validated-at-apply-time)),
+apart from the brief gap described there.
+
 ## Extension allow-list: `--ext`
 
 Only files whose extension is on the image allow-list are considered. The default
