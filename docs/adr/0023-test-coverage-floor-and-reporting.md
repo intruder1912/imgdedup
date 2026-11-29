@@ -84,8 +84,9 @@ code.**
   `#[cfg_attr(coverage, ignore = "…")]`, where `cfg(coverage)` is set by
   cargo-llvm-cov and declared in `Cargo.toml`'s `[lints.rust]`. They still run
   in every normal `cargo test` and CI test leg, so what they verify is still
-  checked. Their lines count as uncovered in the coverage run, which the floor's
-  margin absorbs.
+  checked. On Linux, their `/dev/full` counterparts still exercise most of the
+  same write-error paths, and anything left uncovered is absorbed by the
+  floor's margin.
 - **Excluded from the measurement:** `src/trace_test_support.rs`, test-only
   support code compiled only under `cfg(test)`.
 - **`make coverage`** runs exactly what CI enforces, with the same floor and
@@ -100,7 +101,8 @@ code.**
   `cfg(unix)` tests count but Windows-only ones do not. That is acceptable for a
   floor, and the platform test legs still run everything.
 - **Owner setup, outside the repository:** install the Codecov GitHub app for
-  the repository and add `CODECOV_TOKEN` as an Actions secret. Until then the
+  the repository and add `CODECOV_TOKEN` as an Actions secret (optionally also
+  as a Dependabot secret, so Dependabot's PRs upload too). Until then the
   upload step fails without failing the job, and the badge shows "unknown".
   Coverage data goes to Codecov, a third party; the code is public.
 - About 1–2 minutes of extra CI per code PR, free on a public repository.

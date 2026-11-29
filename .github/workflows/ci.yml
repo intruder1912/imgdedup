@@ -530,11 +530,15 @@ jobs:
           set -euo pipefail
           cargo llvm-cov --ignore-filename-regex "$COVERAGE_IGNORE" \
             --lcov --output-path lcov.info
+          # In the log as well as the job summary: the summary is not
+          # readable through the API.
+          cargo llvm-cov report --summary-only --ignore-filename-regex "$COVERAGE_IGNORE" \
+            | tee "$RUNNER_TEMP/coverage-summary.txt"
           {
             echo '### Test coverage (Linux)'
             echo
             echo '```'
-            cargo llvm-cov report --summary-only --ignore-filename-regex "$COVERAGE_IGNORE"
+            cat "$RUNNER_TEMP/coverage-summary.txt"
             echo '```'
             echo
             echo "Floor: ${COVERAGE_FLOOR_LINES}% of lines."
