@@ -273,7 +273,7 @@ guide](docs/guide/README.md)**:
 ## Using imgdedup with an AI agent
 
 `imgdedup` ships an official Claude Code plugin — a skill, a `/imgdedup:dedupe`
-slash command, and a read-only `imgdedup-operator` subagent — so you can find
+slash command, and a scan-only `imgdedup-operator` subagent — so you can find
 and clean up duplicates by asking Claude instead of hand-writing commands. It
 always scans read-only first, always shows you the plan, and always asks
 before it touches disk; permanent deletion needs its own separate, explicit
