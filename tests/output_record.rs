@@ -415,6 +415,54 @@ fn record_cannot_be_forged_by_a_newline_in_a_filename() {
     );
 }
 
+/// Issue #155: a bidi override in a filename reorders how the rest of its
+/// line displays, so it must never reach the human report (stdout) or the
+/// human record raw — only as a visible escape.
+#[test]
+fn bidi_override_in_a_filename_is_escaped_in_report_and_record() {
+    let tree = tempfile::tempdir().unwrap();
+    let out_dir = tempfile::tempdir().unwrap();
+    let bytes = image_bytes(ImageFormat::Png, 7, 64);
+    materialize(
+        tree.path(),
+        &[
+            FileSpec {
+                rel_path: "a.png".into(),
+                bytes: bytes.clone(),
+                mtime: MTIME,
+            },
+            FileSpec {
+                rel_path: "bidi\u{202E}gnp.exe.png".into(),
+                bytes,
+                mtime: MTIME,
+            },
+        ],
+        &[],
+    );
+    let record = out_dir.path().join("run.txt");
+    let out = cmd()
+        .arg(tree.path())
+        .arg("--output")
+        .arg(&record)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let stdout = String::from_utf8(out).unwrap();
+    let text = fs::read_to_string(&record).unwrap();
+    for (name, shown) in [("stdout", &stdout), ("record", &text)] {
+        assert!(
+            !shown.contains('\u{202E}'),
+            "{name} must not contain a raw U+202E: {shown:?}"
+        );
+        assert!(
+            shown.contains(r"bidi\u{202e}gnp.exe.png"),
+            "{name} shows the override as a visible escape, in place: {shown:?}"
+        );
+    }
+}
+
 // ── AC-28a: mid-run write failure ────────────────────────────────────────
 
 /// `/dev/full` opens for writing and fails every write with ENOSPC — a real
