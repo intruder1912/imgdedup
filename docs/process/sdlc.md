@@ -60,7 +60,7 @@ Issues, and **what happened in a unit** is in its pull request
                                   HUMAN OWNER merges (squash) ──► branch auto-deletes
                                                       │
                                                       ▼
-                                  release: dispatched manually when wanted
+                                  release: automatic on a releasable merge (draft → verify → immutable publish)
 ```
 
 ## Steps in detail
@@ -146,11 +146,11 @@ Issues, and **what happened in a unit** is in its pull request
     See [ADR-0006](../adr/0006-post-pr-review-iteration-loop.md).
 11. **Merge.** The **human owner** is the sole merge gate (squash-merge). See
     [`../adr/0003-main-branch-protection-and-merge-model.md`](../adr/0003-main-branch-protection-and-merge-model.md).
-12. **Release.** Merging publishes nothing. A SemVer release is cut **on
-    demand** by dispatching the release workflow against `main`
-    (`gh workflow run release.yml --ref main`), which refuses any commit whose
-    required checks are not green and then releases everything accumulated
-    since the last tag (see [`release.md`](release.md)).
+12. **Release.** A merge carrying a `feat:`/`fix:` publishes a SemVer release
+    automatically once its required checks are green: built as a draft,
+    verified, then published as an immutable release. A published release
+    cannot be repaired, only superseded by the next version (see
+    [`release.md`](release.md)).
 13. **Close the loop.** The merged PR closes its issue. Open follow-up work as
     new issues. If a unit is paused or dropped, take `in progress` off its
     issue.

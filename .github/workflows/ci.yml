@@ -12,14 +12,13 @@ on:
   #
   # Checked against the release pipeline, since `release.yml` holds the one job
   # in the repository with `contents: write`: a dispatched run of this workflow
-  # cannot publish anything. That was originally because `release.yml` triggered
-  # on this workflow's completion and required `workflow_run.event == 'push'`;
-  # since TASK-0333(b) it is not triggered by this workflow at all (manual
-  # dispatch only), and the CI-verification step that replaced that trigger
-  # matches the check-run name `ci-gate` exactly — which a dispatched run of
-  # this workflow never reports, per (1) below. The property survives the
-  # rewrite: a manual CI run can neither publish a release nor satisfy the gate
-  # that permits one.
+  # cannot publish anything. `release.yml` is triggered by this workflow's
+  # completion (again since issue #130), but its write-scoped job runs only
+  # for `workflow_run.event == 'push'` on this repository's `main`, which a
+  # dispatched run is not. Its CI-verification step also matches the
+  # check-run name `ci-gate` exactly, which a dispatched run of this workflow
+  # never reports, per (1) below. So a manual CI run can neither start a
+  # release nor satisfy the gate that permits one.
   #
   # Two further properties of this trigger, both handled below rather than left
   # implicit:

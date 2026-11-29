@@ -2,67 +2,98 @@
 
 `imgdedup` uses [Semantic Versioning](https://semver.org/) with **automated**
 releases derived from the [Conventional Commit](commits.md) history, via
-[semantic-release](https://semantic-release.gitbook.io/) — **published on
-demand, not on merge** (owner ruling, 2026-08-05). The mechanism is decided in
+[semantic-release](https://semantic-release.gitbook.io/). **Every releasable
+merge to `main` publishes a version** (owner ruling, 2026-11-29). Each release
+is built as a **draft**, verified, and only then published. Once published it
+is **immutable**. The mechanism is decided in
 [ADR-0004](../adr/0004-conventional-commits-semver-and-releases.md) and
 [ADR-0015](../adr/0015-release-publishing-tag-and-github-release.md).
 
 ## How it works
 
 1. PRs are squash-merged into `main`; each merge adds one Conventional Commit.
-   **A merge publishes nothing by itself.** The `CI` and `Security` workflows
-   run on the push to `main`; that is all.
-2. When a release is wanted, someone dispatches the release workflow
-   ([`../../.github/workflows/release.yml`](../../.github/workflows/release.yml))
-   against `main`:
-
-   ```sh
-   gh workflow run release.yml --ref main   # then: gh run watch
-   ```
-
-3. Its first step **refuses to release a commit that has not passed CI**: it
-   checks that the dispatched ref is `refs/heads/main` and that the required
-   contexts `ci-gate` and `security` are both recorded `completed` +
-   `success` for that exact commit, and fails with a clear error otherwise
-   (still running, red, never ran, cancelled — all refused). This is the
-   explicit replacement for the old "trigger on green CI" behaviour; see the
-   [2026-08-05 amendment to ADR-0015](../adr/0015-release-publishing-tag-and-github-release.md#amendment-2026-08-05--manual-only-release-trigger-task-0333b).
-4. It then runs semantic-release against that commit:
+   The `CI` and `Security` workflows run on the push to `main`.
+2. Each of them, on completing, triggers the release workflow
+   ([`../../.github/workflows/release.yml`](../../.github/workflows/release.yml)).
+   Its first step checks that the required contexts `ci-gate` and `security`
+   are both recorded `completed` + `success` for the merged commit. The
+   attempt triggered by whichever workflow finished first normally finds the
+   other still running, and finishes green having done nothing. The second
+   attempt finds both green and goes on. A red or cancelled `CI`/`Security`
+   run does not trigger a release at all.
+3. It refuses to go on while a **draft release** exists: that means an earlier
+   release did not finish (see [Recovering a release that did not
+   finish](#recovering-a-release-that-did-not-finish)).
+4. It runs semantic-release against that commit:
    - analyzes commits since the last release,
    - computes the next SemVer version (`fix:` → patch, `feat:` → minor,
      `BREAKING CHANGE` → major),
-   - creates the `v<version>` Git tag,
-   - creates the **GitHub Release** with the generated notes,
-   - attaches prebuilt cross-platform binaries (TASK-0211; see
-     [Distribution targets](#distribution-targets) below).
+   - creates and pushes the `v<version>` Git tag,
+   - creates the GitHub Release with the generated notes, **as a draft**.
+5. The `assets` job builds the four platform binaries and attaches them to the
+   draft (TASK-0211; see [Distribution targets](#distribution-targets) below).
+6. The `publish` job checks the draft has exactly the expected archives and
+   checksums, downloads them and verifies every checksum, and only then
+   publishes the release. It then confirms the release is immutable and
+   verifies GitHub's release attestation for every archive.
 
 No release happens when only release-neutral commits (`docs`, `chore`, `ci`,
-`test`, `refactor`, `style`) are present since the last tag — the run finishes
-green having published nothing.
+`build`, `test`, `refactor`, `style`) are present since the last tag: the run
+finishes green having published nothing. A merge that lands while another one's
+checks are still running can also make an attempt find nothing new to release,
+because the next merge's attempt releases everything accumulated.
 
-### Why on demand
+### Releasing by hand
 
-Every `feat:`/`fix:` merge used to publish, which produced 12 releases in four
-days and made the four-platform `assets` matrix 27% of the repository's entire
-Actions bill (485 billed minutes over that window) for a private project where
-nobody was waiting on any of those versions. Batching costs nothing in version
-arithmetic: semantic-release computes the next version from **all** commits
-since the last tag, so one dispatch releases everything accumulated. The cost
-is that a merge worth shipping sits unreleased until someone asks — so ask,
-when it is worth shipping.
+The workflow can still be dispatched, e.g. to release a commit whose automatic
+attempt was skipped:
 
-If the dispatch is refused because `main`'s tip has no green CI (this is
-possible without anything being broken: `main` is no longer `strict`, and CI on
-`main` may still be running), wait for it or re-run it, then dispatch again.
+```sh
+gh workflow run release.yml --ref main   # then: gh run watch
+```
 
-Two more ways a run can finish **green having published nothing**, both worth
-checking the log for rather than assuming a version was cut:
+A dispatch goes through the same gate, but **fails** with a clear error
+rather than skipping when the ref is not `refs/heads/main` or the checks are
+not all green (still running, red, never ran, cancelled).
 
-- only release-neutral commits accumulated since the last tag (above); or
-- a merge landed in the seconds between the dispatch and the checkout, so the
-  commit the run resolved to is now behind `main` and semantic-release skips.
-  Nothing retries automatically now that merging does not publish — just
-  dispatch again.
+### Why automatic again
+
+Releases were cut by hand from 2026-08-05 to 2026-11-29 because the
+four-platform `assets` matrix cost 27% of the then-private repository's
+Actions bill. Standard GitHub-hosted runners are free for public repositories,
+and the repository has been public since 2026-11-15, so that reason no longer
+holds ([ADR-0015, amendment
+2026-11-29](../adr/0015-release-publishing-tag-and-github-release.md#amendment-2026-11-29--draft-first-publishing-release-immutability-automatic-releases-again-issue-130)).
+
+### Release immutability
+
+The repository has GitHub's
+[release immutability](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases)
+enabled. Once a release is published, its assets cannot be added, replaced or
+deleted, and its tag cannot be moved or deleted, by anyone. The title and notes
+stay editable. This applies to releases published after the setting was
+switched on: `v0.7.0` is not immutable.
+
+What it means in practice:
+
+- **A published release cannot be repaired.** A wrong or broken release is
+  fixed by merging the fix and letting the next patch version ship.
+- **Deleting a published release does not free its version.** The tag name can
+  never be used again.
+- **Users can verify a download** against GitHub's release attestation:
+
+  ```sh
+  gh release verify v<version>
+  gh release verify-asset v<version> imgdedup-v<version>-<target>.tar.gz
+  ```
+
+Check that the setting is on (it needs admin access, so the workflow cannot
+check it before publishing; its `publish` job fails right after publishing a
+release that came out mutable):
+
+```sh
+gh api repos/intruder1912/imgdedup/immutable-releases   # {"enabled":true,...}
+```
 
 ## Why nothing is committed back to `main`
 
@@ -106,8 +137,9 @@ in advance by dry run (see below). The bootstrap guard (skip green, with a
 harmless no-op safeguard; it never triggers again once tags accumulate.
 
 Releases up to and including **v0.5.1** (2026-08-05) were published
-automatically on merge. From 2026-08-05 the workflow is dispatched manually, as
-described above.
+automatically on merge. From 2026-08-05 to 2026-11-29 the workflow was
+dispatched by hand. Since then it is automatic again, draft-first and immutable,
+as described above.
 
 ### Verifying a release without publishing
 
@@ -189,14 +221,60 @@ the archive (clear it with `xattr -d com.apple.quarantine <file>` after
 verifying the checksum) and Windows SmartScreen will warn. Revisit only
 with an owner-managed signing identity.
 
-**Recovering a failed or missing asset leg.** If one platform's build/upload
-fails, re-run just that job from the Actions UI ("Re-run failed jobs") — the
-`release` job's outputs (the tag/version) are preserved from the original run.
-To attach binaries to a release that has none at all (as v0.1.0 did — it was
-published before this mechanism existed), dispatch the `Release` workflow
-manually with the `tag` input set to the existing tag (e.g. `v0.1.0`): this
-skips semantic-release entirely and runs only the `assets` job against that
-tag.
+### Recovering a release that did not finish
+
+A failed or cancelled `assets` leg, or a failed `publish` check, leaves the
+release as a **draft**: the tag exists, the release is invisible to the public,
+and nothing is locked yet. Until it is dealt with, every later release attempt
+fails with a "draft release(s) waiting" error. Either:
+
+- **re-run the failed jobs** of that run from the Actions UI ("Re-run failed
+  jobs"); the `release` job's outputs (tag, version) are kept; or
+- **dispatch the workflow with the draft's tag**, which rebuilds all four
+  binaries, attaches them (replacing any partial upload) and publishes:
+
+  ```sh
+  gh workflow run release.yml --ref main -f tag=v<version>
+  ```
+
+The `tag` input is refused for a release that is already published, and for a
+dispatch from any ref other than `main`.
+
+A repair dispatched while a release is running waits for it, and a merge that
+completes its checks in the meantime replaces it in the queue. That automatic
+run then fails at the draft check. Dispatch the repair again.
+
+**A tag with no release at all.** semantic-release pushes the tag before it
+creates the draft. If creating the draft fails (a GitHub API error), the tag
+exists with no release. The draft check does not catch it and the repair path
+refuses it. Create the draft by hand, then dispatch the repair:
+
+```sh
+gh release create v<version> --draft --verify-tag --generate-notes
+gh workflow run release.yml --ref main -f tag=v<version>
+```
+
+Left alone, the next release simply skips that version number.
+
+**A failure after publishing.** If the `publish` job fails at "Verify the
+release is immutable and attested", the release is **already public**. Do not
+re-run it (it would fail at "is not a draft"), and the repair path refuses it.
+Instead:
+
+- check the setting (`gh api repos/intruder1912/imgdedup/immutable-releases`);
+  if it came out mutable, switch the setting on: that one release stays
+  mutable;
+- if an attestation check failed, see whether `gh release verify v<version>`
+  passes now, since the attestation can take a moment to appear;
+- if the release itself is broken, fix forward: merge a real `fix:` commit
+  through a PR and the next patch version ships. Meanwhile the title and notes
+  can still be edited, and the release can be taken off "Latest"
+  (`gh release edit v<version> --latest=false`).
+
+If the draft should not ship at all, delete it (`gh release delete
+v<version>`). Its tag stays, because the `release-tags` ruleset forbids
+deleting it, so semantic-release counts that version as taken and the next
+release gets the next number.
 
 ### Local pre-flight rehearsal
 
