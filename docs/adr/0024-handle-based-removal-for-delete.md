@@ -1,6 +1,6 @@
 # ADR-0024: Handle-based removal for `--delete`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-11-29
 - **Deciders:** architect, human owner
 - **Related:** issue #171; issue #163 and security advisory GHSA-q47g-83fg-fhxg;
@@ -27,6 +27,13 @@ mode, which is the one that needs it most.
 Owner decisions (2026-11-29): close it for `--delete` on **Unix and Windows**;
 on Unix, use **`rustix`** (safe wrappers, so imgdedup stays free of `unsafe`).
 Trash mode is out of scope.
+
+Owner decisions on the reviewed design (2026-11-29): the Windows module may
+use `unsafe` (about 40 lines, with `#![deny(unsafe_code)]` everywhere else);
+`--delete` removes read-only files on Windows, as `std::fs::remove_file` does;
+a new skip reason may be added for a name that no longer matches the verified
+file (wording by the product-owner); and the owner will check `--delete` by
+hand on a OneDrive folder after implementation.
 
 ## Decision drivers
 
