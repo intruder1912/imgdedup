@@ -423,7 +423,10 @@ mod tests {
             .success();
         assert!(ok, "compact /exe");
         assert_ne!(
-            fs::metadata(&f).unwrap().file_attributes() & 0x400,
+            // symlink_metadata opens the reparse point itself, as `open_file`
+            // does; plain metadata goes through the WOF filter, which hides
+            // the attribute.
+            fs::symlink_metadata(&f).unwrap().file_attributes() & 0x400,
             0,
             "the file must really be a reparse point, or this test proves nothing"
         );
@@ -431,7 +434,11 @@ mod tests {
         let mut p = pin(&roots, &f, Role::Candidate).expect("accepted");
         let mut buf = Vec::new();
         std::io::Read::read_to_end(p.file_mut(), &mut buf).unwrap();
-        assert_eq!(buf.len(), 1 << 20, "reads reach the data");
+        assert_eq!(buf.len(), 1 << 20);
+        assert!(
+            buf.iter().all(|&b| b == b'a'),
+            "reads reach the real data, not zeros from a filter-bypassing read"
+        );
         p.remove().unwrap();
         assert!(!f.exists());
     }

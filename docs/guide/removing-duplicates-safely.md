@@ -146,14 +146,15 @@ which that flag trusts). What remains depends on how files are removed:
   it with, and removes it through that handle (Windows) or through the handle
   of the folder it is in (Linux, macOS). On Windows the file removed is
   exactly the file that was checked, and it cannot be changed, renamed or
-  deleted by anyone else in between; a file another program has open for
-  writing is therefore reported as in use and left alone. On macOS, a folder
+  deleted by anyone else in between; a file another program has open for writing, or open without allowing it to be
+  deleted, is therefore reported as in use by another program and left alone. On macOS, a folder
   you may enter but not list (execute permission only) cannot be walked this
   way; files below it are reported as `could not be re-verified`. On Linux and macOS a name
   replaced in that folder after the check is detected and left alone
-  (`replaced by a different file after it was verified`); at worst, someone
-  who can already delete files in that folder can make the report name a
-  different file there than the one removed. Under `--follow-symlinks`, links
+  (`replaced by a different file after it was verified`); a brief gap remains between that check and the removal: at worst, someone who
+  can already delete files in that folder can make the removal hit a different
+  file in the same folder — one they could have deleted themselves anyway.
+  Files in other folders cannot be reached this way. Under `--follow-symlinks`, links
   inside the tree are followed here too.
 
 ### What a skip looks like
@@ -186,9 +187,9 @@ The reasons you may see:
 | `now hard-linked to the file being kept` | The file became a hard link to its keeper since the scan. It and the keeper are the same physical file now, so removing it would remove the keeper too. |
 | `a directory on its path changed since the scan (moved, or replaced by a link)` | A directory on the way to the file, or the scan root itself, now leads somewhere else than when it was scanned. Removing "this path" could remove a different file, so nothing is removed. |
 | `a directory on the kept file's path changed since the scan (moved, or replaced by a link)` | The same, for the file being kept: it is no longer the copy the scan chose, so the candidate is not removed. |
-| `replaced by a different file after it was verified` | `--delete` on Linux or macOS: the file was checked, and then its name came to refer to a different file before it could be removed. Nothing is removed. |
+| `replaced by a different file after it was verified` | `--delete` on Linux or macOS: the file was checked, and then, before it could be removed, its name came to refer to a different file (for example, another file was renamed over it, or a link was put in its place). Nothing is removed. |
 | `could not be re-verified: <detail>` | The safety check itself could not complete (an I/O error while re-checking, or a path the system could not resolve — some virtual or RAM-disk drives on Windows refuse to). Fails closed: no removal. |
-| `removal failed: <detail>` | The check passed, but the actual trash/delete call failed (see [when trash is not available](#when-trash-is-not-available) below). With `--delete` on Windows this includes `in use by another program`, when another program has the file open in a way that does not allow it to be deleted. |
+| `removal failed: <detail>` | The check passed, but the actual trash/delete call failed (see [when trash is not available](#when-trash-is-not-available) below). With `--delete` on Windows it also covers `in use by another program`: another program has the file open for writing, or open without allowing it to be deleted, so it could not be opened to be checked and removed. It is left alone. |
 
 ## Idempotence: re-running is a no-op
 
