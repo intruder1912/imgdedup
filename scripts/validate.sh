@@ -71,10 +71,10 @@ echo "==> cargo fmt --check"
 cargo fmt --check
 
 echo "==> cargo clippy"
-cargo clippy --all-targets -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
 
 echo "==> cargo test"
-cargo test
+cargo test --locked
 
 if ! command -v cargo-deny >/dev/null 2>&1; then
   echo "error: cargo-deny is required for the dependency audit." >&2

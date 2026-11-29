@@ -27,7 +27,7 @@
 #
 # Never touches this repository's actual working tree: everything happens in
 # a disposable `git worktree`, because build-release-artifact.sh stamps
-# Cargo.toml's version in place. The worktree is removed on exit regardless
+# the version into Cargo.toml and Cargo.lock in place. The worktree is removed on exit regardless
 # of success or failure.
 #
 # This is a rehearsal, not a release: no tag is created, nothing is uploaded
