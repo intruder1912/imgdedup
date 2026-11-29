@@ -17,7 +17,7 @@ help: ## Show available targets
 
 # ── Composite gate ────────────────────────────────────────────────────────────
 
-validate: mdlint spell links shellcheck actionlint fmt lint test deny ## Run all local validation (run before every push)
+validate: mdlint spell links shellcheck actionlint fmt lint test deny notices-check ## Run all local validation (run before every push)
 	@echo "✓ local validation passed"
 
 # ── Documentation checks ──────────────────────────────────────────────────────

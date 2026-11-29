@@ -85,4 +85,10 @@ fi
 echo "==> cargo deny check"
 cargo deny check
 
+# The same check as CI's `security` job (issue #178): a dependency change that
+# adds a shipped crate must also update THIRD-PARTY-LICENSES.txt (`make notices`).
+# notices.sh itself explains how to install cargo-about if it is missing.
+echo "==> license notices check"
+scripts/notices.sh --check
+
 echo "✓ local validation passed"

@@ -34,7 +34,8 @@ Summary:
    `docs/<slug>`. See [`docs/process/branching.md`](docs/process/branching.md).
 3. **Implement** using TDD (failing test → pass → refactor).
 4. **Validate locally**: run `make validate` (Markdown/spell/link check, shell
-   script and workflow lint, format check, lint, tests, dependency audit).
+   script and workflow lint, format check, lint, tests, dependency audit,
+   third-party license notices).
    Fix everything.
 5. **Commit** with a Conventional Commit message
    (see [`docs/process/commits.md`](docs/process/commits.md)).
@@ -72,8 +73,10 @@ make validate
 
 This runs Markdown lint, spell check, link check, shell script lint
 (`shellcheck`), GitHub Actions workflow lint (`actionlint`), `cargo fmt`/
-`clippy`, the full Rust test suite, and the dependency audit (`cargo deny`,
-which needs `cargo-deny` installed). See [`scripts/`](scripts/) and the
+`clippy`, the full Rust test suite, the dependency audit (`cargo deny`,
+which needs `cargo-deny` installed), and the third-party license-notices check
+(`scripts/notices.sh --check`, which needs `cargo-about` at the version pinned
+in `.github/workflows/security.yml`). See [`scripts/`](scripts/) and the
 [`Makefile`](Makefile). If a tool is not installed, the script tells you how to
 install it. CI runs the same checks and is the enforcement boundary.
 
@@ -121,7 +124,8 @@ dependencies: new crates must satisfy the allow-list in
 [`deny.toml`](deny.toml), which CI enforces. A change to the dependency set
 also means regenerating
 [`THIRD-PARTY-LICENSES.txt`](THIRD-PARTY-LICENSES.txt) with `make notices`
-(needs `cargo-about`); CI fails when that file is out of date.
+(needs `cargo-about`); `make validate` and CI both fail when that file is out
+of date.
 
 ## Security
 
