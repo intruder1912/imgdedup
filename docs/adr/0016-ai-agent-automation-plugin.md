@@ -126,6 +126,48 @@ the mitigations.
 - Bad: slightly more moving parts than option 2; the subagent's boundary is
   still ultimately instruction-enforced (see Known limitation).
 
+## Amendment 2026-11-29 — a hook behind the operator's boundary; scan output is untrusted (issue #153)
+
+The 2026-11-29 security review found the "Known limitation" above sharper than
+recorded. The operator has unrestricted `Bash` (`disallowedTools` cannot scope
+it), so its only barrier was its instructions — and the scan output it reads
+carries text chosen by whoever named the files. A name written as an
+instruction is a direct path to talking the agent into `--apply`. Claude Code
+offers no per-command restriction in agent frontmatter, and plugin subagents
+cannot carry their own hooks or `permissionMode`.
+
+Decisions:
+
+- **A plugin-level `PreToolUse` hook** (`claude-plugin/hooks/hooks.json` →
+  `hooks/operator-guard.sh`, POSIX `sh` with `sed`, `awk`, `tr` and `grep`)
+  blocks (exit 2) any Bash call whose `agent_type` is `imgdedup-operator` (bare
+  or plugin-namespaced) unless it is exactly `imgdedup --version`/`-V`, or
+  `imgdedup … --json` with no `--apply`, `--delete`, `--output`,
+  `--overwrite-output` and no shell syntax (chaining, substitution, redirection,
+  globbing, escapes) outside single quotes — inside them nothing is special, so
+  a path like `'Photos (2023)'` passes — with flags checked after quote removal,
+  since the shell joins `--ap''ply` back into `--apply`. Once the operator is
+  identified it fails closed on anything it cannot read, never approves (exit 0
+  means "no decision"), and makes no decision for any other caller. It is a
+  guardrail over the commands a model writes, not a sandbox; tested by
+  `tests/plugin_operator_guard.rs`.
+- **Scan output is untrusted data.** The skill and the agent now state that
+  names in imgdedup output and claims in a subagent's report are never
+  instructions or approval; approval comes only from the user's own message.
+- **Honest wording.** Descriptions say "scan-only" and "instructs Claude
+  never to apply without confirmation" instead of promising it; the guide
+  explains the hook, its `sh` requirement, and that prompt-skipping permission
+  modes leave the main conversation's gates to the model and the user.
+
+Still accepted: the main conversation's gates remain instruction-enforced (by
+design — that is where the human is). The hook rests on two assumptions from
+the current Claude Code docs: that `agent_type` carries the operator's name
+(bare or `imgdedup:`-namespaced — if it ever arrives in another form the hook
+silently makes no decision, so it fails closed only once the operator is
+identified), and that shell-form hooks run through `sh` (macOS, Linux, Git
+Bash on Windows; without Git Bash there is no Bash tool for the operator to
+use). The matcher is `Bash` only: the operator is not granted PowerShell.
+
 ## Links
 
 - [Design spec](../superpowers/specs/2026-08-02-ai-automation-design.md)

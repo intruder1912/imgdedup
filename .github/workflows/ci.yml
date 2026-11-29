@@ -145,6 +145,8 @@ jobs:
               - 'build.rs'
               - 'src/**'
               - 'tests/**'
+              # The plugin's hook is tested by tests/plugin_operator_guard.rs.
+              - 'claude-plugin/hooks/**'
               - '.github/workflows/ci.yml'
             release-tooling:
               - 'package.json'
