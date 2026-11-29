@@ -408,10 +408,14 @@ mod tests {
     }
 
     #[test]
-    fn a_non_surrogate_reparse_point_candidate_is_removed() {
-        // A WOF-compressed file is a reparse point that is not a link (like a
-        // OneDrive placeholder): it must be accepted, read and removed.
-        use std::os::windows::fs::MetadataExt;
+    fn a_wof_compressed_candidate_is_read_and_removed() {
+        // WOF (`compact /exe`) compression is a reparse point underneath, but
+        // the WOF filter hides the attribute from user mode and serves the
+        // data transparently, so imgdedup sees an ordinary file. Pinned here
+        // because it is common on Windows (system and app folders). The
+        // non-surrogate reopen branch in `open_file` (OneDrive placeholders,
+        // which do show the attribute) cannot be created on a CI runner and is
+        // covered by the owner's manual OneDrive check (ADR-0024).
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("x.jpg");
         fs::write(&f, vec![b'a'; 1 << 20]).unwrap();
@@ -422,23 +426,12 @@ mod tests {
             .unwrap()
             .success();
         assert!(ok, "compact /exe");
-        assert_ne!(
-            // symlink_metadata opens the reparse point itself, as `open_file`
-            // does; plain metadata goes through the WOF filter, which hides
-            // the attribute.
-            fs::symlink_metadata(&f).unwrap().file_attributes() & 0x400,
-            0,
-            "the file must really be a reparse point, or this test proves nothing"
-        );
         let roots = RootHandles::capture(&[dir.path().to_path_buf()], false);
         let mut p = pin(&roots, &f, Role::Candidate).expect("accepted");
         let mut buf = Vec::new();
         std::io::Read::read_to_end(p.file_mut(), &mut buf).unwrap();
         assert_eq!(buf.len(), 1 << 20);
-        assert!(
-            buf.iter().all(|&b| b == b'a'),
-            "reads reach the real data, not zeros from a filter-bypassing read"
-        );
+        assert!(buf.iter().all(|&b| b == b'a'), "reads return the real data");
         p.remove().unwrap();
         assert!(!f.exists());
     }
