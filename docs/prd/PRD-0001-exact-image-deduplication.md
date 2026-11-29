@@ -1706,3 +1706,22 @@ review found that gap (ADR-0008, consequence note "a fifth check"). Added:
 
 The hard-link-since-scan check (ADR-0008 check 4) remains covered through
 FR-17 and is not restated here.
+
+## Amendment 2026-11-29 — `--delete` removes the file it verified (product-owner ruling, issue #171)
+
+ADR-0024 changes how `--apply --delete` removes a file: through directory
+handles held since before the scan, not by path. That adds user-visible
+behaviour the tester needs to hold it to:
+
+- **FR-16b:** With `--apply --delete`, the file removed must be the file that
+  was re-validated. If the non-keeper's name comes to refer to a different
+  file between re-validation and removal, nothing is removed and it is skipped
+  as `replaced by a different file after it was verified` (Linux, macOS). On
+  Windows, a non-keeper that another program holds open for writing, or open
+  without allowing deletion, is skipped as `removal failed: in use by another
+  program…`. No atomicity is promised on Linux or macOS: a brief gap inside
+  the file's own folder remains (ADR-0024, "What remains").
+- **AC-17b (FR-16b, NFR-6):** Given a non-keeper whose name has another file
+  renamed over it after it was verified, when `--apply --delete` runs on Linux
+  or macOS, then it is skipped with that reason and the file now at that name
+  is left in place; the rest of the run proceeds.

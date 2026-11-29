@@ -43,6 +43,7 @@ the options considered, the decision, and its consequences. They use a
 | [0021](0021-issue-based-planning-for-a-public-repository.md) | Issue-based planning for a public repository | accepted |
 | [0022](0022-musl-and-arm-release-targets.md) | musl and ARM release targets | accepted |
 | [0023](0023-test-coverage-floor-and-reporting.md) | Test coverage floor and reporting | accepted |
+| [0024](0024-handle-based-removal-for-delete.md) | Handle-based removal for `--delete` | accepted |
 
 > The technology-stack and core design ADRs for PRD-0001 (0007–0010) have
 > landed; ADR-0015 closes the release-mechanism question ADR-0004 left open.

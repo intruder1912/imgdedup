@@ -390,6 +390,7 @@ dependencies = [
  "mimalloc",
  "predicates",
  "rayon",
+ "rustix",
  "same-file",
  "serde",
  "serde_json",
@@ -398,6 +399,8 @@ dependencies = [
  "tracing-subscriber",
  "trash",
  "walkdir",
+ "winapi-util",
+ "windows-sys",
 ]
 
 [[package]]

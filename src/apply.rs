@@ -12,13 +12,14 @@
 //! this logic, and so the safety rules can be unit-tested without touching a
 //! real trash can.
 //!
-//! **Removal is by path, and that has two consequences.** It is the only
-//! interface the OS trash offers, so a single unavoidable gap remains between
-//! the last check — the [`PathGuard`] re-check that follows `revalidate` — and
-//! the removal itself. It also means the
-//! trash path is the looser of the two: `fs::remove_file` refuses a directory,
-//! while the OS trash would happily accept one if a directory were swapped in
-//! during that gap.
+//! **The trash removes by path; `--delete` does not.** A path is the only
+//! interface the OS trash offers, so for `--apply` a single unavoidable gap
+//! remains between the last check — the [`PathGuard`] re-check that follows
+//! `revalidate` — and the removal itself, and the OS trash would accept a
+//! directory swapped in during that gap. `--apply --delete` removes through
+//! the scan roots' directory handles instead (ADR-0024, [`crate::pinned`]):
+//! the file is verified through the handle it is removed by (Windows), or
+//! unlinked inside the held parent directory after an identity check (Unix).
 //!
 //! **Re-validation re-reads the keeper once per candidate.** A group of ten
 //! duplicates of a 50 MB file therefore reads about a gigabyte at apply time.
@@ -33,10 +34,12 @@
 
 use std::fmt;
 use std::fs;
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::engine::{DuplicateGroup, files_equal_handles};
+use crate::pinned::{self, RemoveError, Role, RootHandles, WalkError};
 use crate::regular_file::{is_not_regular, open_regular};
 
 /// How a file is removed. Injected so the apply logic is shared between
@@ -44,6 +47,12 @@ use crate::regular_file::{is_not_regular, open_regular};
 pub trait Remover {
     /// Remove `path`. Returning `Err` must leave the file in place.
     fn remove(&self, path: &Path) -> io::Result<()>;
+
+    /// The scan roots' handles, when this remover removes through them
+    /// instead of by path (ADR-0024: `--delete`). `None` for removal by path.
+    fn pinned(&self) -> Option<&RootHandles> {
+        None
+    }
 }
 
 /// Moves files to the OS trash / recycle bin (ADR-0009, FR-10).
@@ -106,11 +115,32 @@ impl Remover for TrashRemover {
 /// own before any filesystem call is made. Nothing else in the crate may
 /// construct this — a trash failure must never be retried as a deletion
 /// (NFR-1), which is why the escalation lives nowhere in the executor.
-pub struct DeleteRemover;
+///
+/// Removes through the scan roots' handles, never by path (ADR-0024): the
+/// apply loop walks to each file, verifies it through the open handle and
+/// removes exactly that file. [`Remover::remove`] is therefore never used.
+pub struct DeleteRemover {
+    roots: RootHandles,
+}
+
+impl DeleteRemover {
+    /// `roots` must be captured before enumeration (ADR-0024, step 1).
+    pub fn new(roots: RootHandles) -> Self {
+        Self { roots }
+    }
+}
 
 impl Remover for DeleteRemover {
-    fn remove(&self, path: &Path) -> io::Result<()> {
-        fs::remove_file(path)
+    fn remove(&self, _path: &Path) -> io::Result<()> {
+        // Unreachable: `apply` takes the handle path whenever `pinned()` is
+        // set. Fail closed rather than fall back to removal by path.
+        Err(io::Error::other(
+            "internal: --delete removes through directory handles, never by path",
+        ))
+    }
+
+    fn pinned(&self) -> Option<&RootHandles> {
+        Some(&self.roots)
     }
 }
 
@@ -160,6 +190,11 @@ pub enum SkipReason {
     Unverifiable(String),
     /// Re-validation passed but the removal failed. The file is still there.
     RemovalFailed(String),
+    /// `--delete` on Unix (ADR-0024): between verifying the file and removing
+    /// it, its name came to refer to a different file, so nothing was
+    /// removed. (Unix cannot remove an open file by its handle; the name is
+    /// checked against the verified file first.)
+    ReplacedAfterVerification,
 }
 
 impl fmt::Display for SkipReason {
@@ -194,6 +229,9 @@ impl fmt::Display for SkipReason {
             ),
             SkipReason::Unverifiable(e) => write!(f, "could not be re-verified: {e}"),
             SkipReason::RemovalFailed(e) => write!(f, "removal failed: {e}"),
+            SkipReason::ReplacedAfterVerification => {
+                write!(f, "replaced by a different file after it was verified")
+            }
         }
     }
 }
@@ -308,6 +346,13 @@ fn revalidate(keeper: &Path, candidate: &Path) -> Result<(), SkipReason> {
         Err(_) => return Err(SkipReason::KeeperUnusable),
     };
 
+    verify_open_pair(&mut keeper_file, &mut cand_file)
+}
+
+/// Checks 3 and 4 of ADR-0008 on two files that are already open: not the
+/// same file, and byte-for-byte equal. Shared by the trash path
+/// ([`revalidate`]) and the `--delete` handle path (ADR-0024, step 4).
+fn verify_open_pair(keeper_file: &mut File, cand_file: &mut File) -> Result<(), SkipReason> {
     // Identity from the open handles: a hard link created between scan and
     // apply would pass the byte comparison while meaning the candidate *is* the
     // keeper. The engine never proposes hard-linked siblings for removal
@@ -322,7 +367,7 @@ fn revalidate(keeper: &Path, candidate: &Path) -> Result<(), SkipReason> {
         _ => {}
     }
 
-    match files_equal_handles(&mut keeper_file, &mut cand_file) {
+    match files_equal_handles(keeper_file, cand_file) {
         Ok(true) => Ok(()),
         Ok(false) => Err(SkipReason::ContentChanged),
         Err(e) => Err(SkipReason::Unverifiable(e.to_string())),
@@ -475,6 +520,32 @@ fn expected_parent(given: &Path, real_root: &Path, path: &Path) -> Option<PathBu
     real_root.join(rest).parent().map(Path::to_path_buf)
 }
 
+/// The skip reason for a path [`pinned::pin`] could not open, per role
+/// (ADR-0024, "Skip reasons"): today's reasons, kept.
+fn walk_skip(role: Role, e: WalkError) -> SkipReason {
+    match (role, e) {
+        (Role::Candidate, WalkError::Missing) => SkipReason::Vanished,
+        (Role::Candidate, WalkError::Displaced) => SkipReason::PathChanged,
+        (Role::Candidate, WalkError::FinalIsLink) => SkipReason::IsASymlink,
+        (Role::Candidate, WalkError::NotRegular) => SkipReason::NotARegularFile,
+        (Role::Candidate, WalkError::InUse(e)) => {
+            SkipReason::RemovalFailed(format!("in use by another program: {e}"))
+        }
+        (Role::Candidate, WalkError::Io(e)) => SkipReason::Unverifiable(e.to_string()),
+        (Role::Keeper, WalkError::Displaced) => SkipReason::KeeperPathChanged,
+        (Role::Keeper, WalkError::FinalIsLink) => SkipReason::KeeperIsASymlink,
+        (Role::Keeper, _) => SkipReason::KeeperUnusable,
+    }
+}
+
+fn remove_skip(e: RemoveError) -> SkipReason {
+    match e {
+        RemoveError::Missing => SkipReason::Vanished,
+        RemoveError::Replaced => SkipReason::ReplacedAfterVerification,
+        RemoveError::Io(e) => SkipReason::RemovalFailed(e.to_string()),
+    }
+}
+
 /// Why the candidate could not be opened for re-validation. A non-regular file
 /// can only reach this through a race (the type checks above see one already
 /// in place), so the mapping is pinned by its own unit test.
@@ -520,6 +591,20 @@ pub fn apply(
     remover: &dyn Remover,
     on_event: &mut dyn FnMut(Event<'_>),
 ) -> ApplyOutcome {
+    apply_inner(guard, groups, mode, remover, on_event, &mut |_| {})
+}
+
+/// [`apply`], with `verified` called after a candidate has passed every check
+/// and right before it is removed, on both removal paths. Tests use it
+/// to change the tree at exactly that moment; production passes a no-op.
+fn apply_inner(
+    guard: &PathGuard,
+    groups: &[DuplicateGroup],
+    mode: ActionMode,
+    remover: &dyn Remover,
+    on_event: &mut dyn FnMut(Event<'_>),
+    verified: &mut dyn FnMut(&Path),
+) -> ApplyOutcome {
     // ADR-0017 (TASK-0338): this stage's own span. `mode` and `groups` are
     // known up front; `removed`/`skipped` are only known once every group
     // has been walked, so they are `Empty` and recorded just before
@@ -563,6 +648,40 @@ pub fn apply(
             // with the keeper), and again after it, right before the removal,
             // so the window between the last check and `remove` is as small as
             // removal by path allows (issue #163).
+            // `--delete` removes through the scan roots' handles (ADR-0024):
+            // the early path check, then the walk, the comparison through the
+            // walked handles, and removal of exactly the verified file. The
+            // second path check is not needed there: the walk supersedes it.
+            if let Some(roots) = remover.pinned() {
+                let result = guard
+                    .check_pair(&group.keeper.path, &candidate.path, true)
+                    .and_then(|()| {
+                        let mut cand = pinned::pin(roots, &candidate.path, Role::Candidate)
+                            .map_err(|e| walk_skip(Role::Candidate, e))?;
+                        let mut keeper = pinned::pin(roots, &group.keeper.path, Role::Keeper)
+                            .map_err(|e| walk_skip(Role::Keeper, e))?;
+                        verify_open_pair(keeper.file_mut(), cand.file_mut())?;
+                        verified(&candidate.path);
+                        let removed = cand.remove().map_err(remove_skip);
+                        drop(keeper);
+                        removed
+                    });
+                match result {
+                    Ok(()) => {
+                        on_event(Event::Removed(&candidate.path));
+                        outcome.removed.push(candidate.path.clone());
+                    }
+                    Err(reason) => {
+                        on_event(Event::Skipped(&candidate.path, &reason));
+                        outcome.skipped.push(SkipRecord {
+                            path: candidate.path.clone(),
+                            reason,
+                        });
+                    }
+                }
+                continue;
+            }
+
             let checked = guard
                 .check_pair(&group.keeper.path, &candidate.path, true)
                 .and_then(|()| revalidate(&group.keeper.path, &candidate.path))
@@ -576,6 +695,7 @@ pub fn apply(
                 continue;
             }
 
+            verified(&candidate.path);
             match remover.remove(&candidate.path) {
                 Ok(()) => {
                     on_event(Event::Removed(&candidate.path));
@@ -866,9 +986,17 @@ mod tests {
     fn delete_remover_removes_the_file_permanently() {
         // AC-7 / FR-11: the file is gone from the filesystem, not relocated.
         let dir = tempfile::tempdir().unwrap();
+        let keeper = write(&dir, "keep.jpg", b"GONE");
         let victim = write(&dir, "victim.jpg", b"GONE");
 
-        DeleteRemover.remove(&victim).expect("delete succeeds");
+        let out = apply(
+            &guard(&dir),
+            &[group(&keeper, &[&victim])],
+            ActionMode::Delete,
+            &deleter(dir.path()),
+            &mut |_| {},
+        );
+        assert_eq!(out.removed, vec![victim.clone()]);
 
         assert!(!victim.exists(), "the file must be permanently gone");
         assert_eq!(
@@ -894,7 +1022,7 @@ mod tests {
             &guard(&dir),
             &[g],
             ActionMode::Delete,
-            &DeleteRemover,
+            &deleter(dir.path()),
             &mut |_| {},
         );
 
@@ -1052,7 +1180,7 @@ mod tests {
             &g,
             &[group(&keeper, &[&cand])],
             ActionMode::Delete,
-            &DeleteRemover,
+            &deleter(&root),
             &mut |_| {},
         );
 
@@ -1404,6 +1532,210 @@ mod tests {
             .expect("apply must not block on a FIFO");
         assert_eq!(out.skipped[0].reason, SkipReason::NotARegularFile);
         assert!(out.removed.is_empty());
+    }
+
+    /// The `--delete` remover `main.rs` builds, for a scan rooted at `root`.
+    fn deleter(root: &Path) -> DeleteRemover {
+        DeleteRemover::new(RootHandles::capture(&[root.to_path_buf()], false))
+    }
+
+    // ── ADR-0024 / issue #171: --delete removes through handles ─────────────
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_removes_the_verified_file_even_if_its_directory_is_swapped_at_the_last_moment() {
+        // The race check 5 cannot close: the directory is swapped for a link
+        // to outside the tree *after* every check passed. Removal by path
+        // would now hit outside/secret.jpg; through the held handle it removes
+        // the file that was verified.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(root.join("keep.jpg"), b"DUPE").unwrap();
+        fs::write(root.join("sub/secret.jpg"), b"DUPE").unwrap();
+        fs::write(outside.join("secret.jpg"), b"DUPE").unwrap();
+        let cand = root.join("sub/secret.jpg");
+        let g = guard_for(&root, false);
+        let del = deleter(&root);
+        let (sub, outside2) = (root.join("sub"), outside.clone());
+
+        let out = apply_inner(
+            &g,
+            &[group(&root.join("keep.jpg"), &[&cand])],
+            ActionMode::Delete,
+            &del,
+            &mut |_| {},
+            &mut |_| swap_for_symlink(&sub, &outside2),
+        );
+
+        assert_eq!(out.removed, vec![cand], "skipped: {:?}", out.skipped);
+        assert!(
+            outside.join("secret.jpg").exists(),
+            "the outside file survives"
+        );
+        assert!(
+            !root.join("sub.old/secret.jpg").exists(),
+            "the verified file is the one removed"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_refuses_a_name_that_was_replaced_after_verification() {
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = write(&dir, "keep.jpg", b"DUPE");
+        let cand = write(&dir, "dup.jpg", b"DUPE");
+        let sibling = write(&dir, "sibling.jpg", b"DUPE");
+        let del = deleter(dir.path());
+        let (from, to) = (sibling.clone(), cand.clone());
+        let out = apply_inner(
+            &guard(&dir),
+            &[group(&keeper, &[&cand])],
+            ActionMode::Delete,
+            &del,
+            &mut |_| {},
+            &mut |_| fs::rename(&from, &to).unwrap(),
+        );
+        assert!(out.removed.is_empty());
+        assert_eq!(out.skipped[0].reason, SkipReason::ReplacedAfterVerification);
+        assert!(cand.exists(), "the file now at that name is left alone");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_never_removes_a_link_swapped_in_after_verification_nor_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = write(&dir, "keep.jpg", b"DUPE");
+        let cand = write(&dir, "dup.jpg", b"DUPE");
+        let target = write(&dir, "precious.jpg", b"DUPE");
+        let del = deleter(dir.path());
+        let (link, tgt) = (cand.clone(), target.clone());
+        let out = apply_inner(
+            &guard(&dir),
+            &[group(&keeper, &[&cand])],
+            ActionMode::Delete,
+            &del,
+            &mut |_| {},
+            &mut |_| {
+                fs::remove_file(&link).unwrap();
+                std::os::unix::fs::symlink(&tgt, &link).unwrap();
+            },
+        );
+        assert_eq!(out.skipped[0].reason, SkipReason::ReplacedAfterVerification);
+        assert!(target.exists());
+        assert!(fs::symlink_metadata(&cand).unwrap().is_symlink());
+    }
+
+    #[test]
+    fn delete_keeps_todays_skip_reasons_when_a_file_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = write(&dir, "keep.jpg", b"DUPE");
+        let dup = write(&dir, "dup.jpg", b"DUPE");
+        let g1 = group(&keeper, &[&dup]);
+        fs::remove_file(&dup).unwrap();
+        let k2 = write(&dir, "k2.jpg", b"DUPE");
+        let d2 = write(&dir, "d2.jpg", b"DUPE");
+        let g2 = group(&k2, &[&d2]);
+        fs::remove_file(&k2).unwrap();
+        let out = apply(
+            &guard(&dir),
+            &[g1, g2],
+            ActionMode::Delete,
+            &deleter(dir.path()),
+            &mut |_| {},
+        );
+        assert_eq!(out.skipped[0].reason, SkipReason::Vanished);
+        assert_eq!(out.skipped[1].reason, SkipReason::KeeperUnusable);
+        assert!(d2.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_refuses_a_link_in_either_role() {
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = write(&dir, "keep.jpg", b"DUPE");
+        let real = write(&dir, "real.jpg", b"DUPE");
+        let cand_link = dir.path().join("cand-link.jpg");
+        std::os::unix::fs::symlink(&real, &cand_link).unwrap();
+        let keeper_link = dir.path().join("keeper-link.jpg");
+        std::os::unix::fs::symlink(&keeper, &keeper_link).unwrap();
+        let dup = write(&dir, "dup.jpg", b"DUPE");
+        let out = apply(
+            &guard(&dir),
+            &[group(&keeper, &[&cand_link]), group(&keeper_link, &[&dup])],
+            ActionMode::Delete,
+            &deleter(dir.path()),
+            &mut |_| {},
+        );
+        assert_eq!(out.skipped[0].reason, SkipReason::IsASymlink);
+        assert_eq!(out.skipped[1].reason, SkipReason::KeeperIsASymlink);
+        assert!(real.exists() && dup.exists());
+    }
+
+    #[test]
+    fn handle_path_errors_map_to_todays_reasons_per_role() {
+        use crate::pinned::{RemoveError, WalkError};
+        let io = || io::Error::other("x");
+        let c = |e| walk_skip(Role::Candidate, e);
+        let k = |e| walk_skip(Role::Keeper, e);
+        assert_eq!(c(WalkError::Missing), SkipReason::Vanished);
+        assert_eq!(c(WalkError::Displaced), SkipReason::PathChanged);
+        assert_eq!(c(WalkError::FinalIsLink), SkipReason::IsASymlink);
+        assert_eq!(c(WalkError::NotRegular), SkipReason::NotARegularFile);
+        assert!(
+            matches!(c(WalkError::InUse(io())), SkipReason::RemovalFailed(m) if m.contains("in use"))
+        );
+        assert!(matches!(
+            c(WalkError::Io(io())),
+            SkipReason::Unverifiable(_)
+        ));
+        assert_eq!(k(WalkError::Missing), SkipReason::KeeperUnusable);
+        assert_eq!(k(WalkError::Displaced), SkipReason::KeeperPathChanged);
+        assert_eq!(k(WalkError::FinalIsLink), SkipReason::KeeperIsASymlink);
+        assert_eq!(k(WalkError::NotRegular), SkipReason::KeeperUnusable);
+        assert_eq!(k(WalkError::InUse(io())), SkipReason::KeeperUnusable);
+        assert_eq!(k(WalkError::Io(io())), SkipReason::KeeperUnusable);
+        assert_eq!(remove_skip(RemoveError::Missing), SkipReason::Vanished);
+        assert_eq!(
+            remove_skip(RemoveError::Replaced),
+            SkipReason::ReplacedAfterVerification
+        );
+        assert!(matches!(
+            remove_skip(RemoveError::Io(io())),
+            SkipReason::RemovalFailed(_)
+        ));
+    }
+
+    #[test]
+    fn delete_reports_a_hard_linked_candidate_as_the_keeper_itself() {
+        // Cross-platform: on Windows this pins the keeper's share mode, which
+        // must let the candidate's DELETE open through so the pair is
+        // recognised as one file (ADR-0024, step 3).
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = write(&dir, "keep.jpg", b"DUPE");
+        let dup = write(&dir, "dup.jpg", b"DUPE");
+        let g = group(&keeper, &[&dup]);
+        fs::remove_file(&dup).unwrap();
+        fs::hard_link(&keeper, &dup).unwrap();
+        let out = apply(
+            &guard(&dir),
+            &[g],
+            ActionMode::Delete,
+            &deleter(dir.path()),
+            &mut |_| {},
+        );
+        assert_eq!(out.skipped[0].reason, SkipReason::SameFileAsKeeper);
+        assert!(keeper.exists() && dup.exists());
+    }
+
+    #[test]
+    fn delete_remover_never_removes_by_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = write(&dir, "x.jpg", b"x");
+        assert!(deleter(dir.path()).remove(&f).is_err());
+        assert!(f.exists());
     }
 
     fn guard_for(root: &Path, follow_symlinks: bool) -> PathGuard {

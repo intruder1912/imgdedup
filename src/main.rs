@@ -1,3 +1,7 @@
+// ADR-0024: no `unsafe` anywhere except src/pinned/windows.rs, which allows it
+// for its four FFI calls.
+#![deny(unsafe_code)]
+
 use clap::Parser;
 use std::io::IsTerminal;
 use std::process;
@@ -12,6 +16,7 @@ mod exit_code;
 mod json;
 mod keeper;
 mod output_file;
+mod pinned;
 mod progress;
 mod record;
 mod regular_file;
@@ -245,6 +250,10 @@ fn run(args: cli::Cli) -> i32 {
     // Resolve the scan roots before anything is walked, so `--apply` can prove
     // each removal's path still leads where the scan went (issue #163).
     let path_guard = apply::PathGuard::capture(&args.paths, args.follow_symlinks);
+    // `--apply --delete` removes through the roots' handles, opened now,
+    // before the walk (ADR-0024, step 1). Dry runs and trash need none.
+    let mut delete_roots = (args.apply && args.delete)
+        .then(|| pinned::RootHandles::capture(&args.paths, args.follow_symlinks));
 
     // Stage 1 — Enumerate candidate files (ADR-0008, TASK-0302). Notifies
     // `sink` as each candidate is found (TASK-0317) so the Scanning phase
@@ -375,7 +384,14 @@ fn run(args: cli::Cli) -> i32 {
         // Mechanism and reported mode are chosen together, so the report can
         // never claim an action the tool did not perform.
         let (mode, remover): (apply::ActionMode, Box<dyn apply::Remover>) = if args.delete {
-            (apply::ActionMode::Delete, Box::new(apply::DeleteRemover))
+            (
+                apply::ActionMode::Delete,
+                Box::new(apply::DeleteRemover::new(
+                    delete_roots
+                        .take()
+                        .expect("captured before enumeration for --apply --delete"),
+                )),
+            )
         } else {
             (
                 apply::ActionMode::Trash,
