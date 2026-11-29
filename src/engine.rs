@@ -1026,7 +1026,7 @@ fn group_by_size(files: Vec<ConfirmedFile>) -> Vec<Vec<ConfirmedFile>> {
 /// ADR-0008's byte-for-byte verification (and TASK-0309's apply-time
 /// re-validation) remains the authority over; hashing is only a pre-filter.
 fn hash_file(path: &Path) -> io::Result<[u8; 32]> {
-    let mut file = File::open(path)?;
+    let mut file = crate::regular_file::open_regular(path)?;
     let size = file.metadata()?.len();
     let mut hasher = blake3::Hasher::new();
     if size >= RAYON_HASH_THRESHOLD {
@@ -1064,8 +1064,8 @@ fn hash_file(path: &Path) -> io::Result<[u8; 32]> {
 /// Streams both files through fixed buffers and short-circuits on the first
 /// differing byte or a length mismatch (ADR-0010). Never buffers a whole file.
 pub(crate) fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
-    let mut fa = File::open(a)?;
-    let mut fb = File::open(b)?;
+    let mut fa = crate::regular_file::open_regular(a)?;
+    let mut fb = crate::regular_file::open_regular(b)?;
     files_equal_handles(&mut fa, &mut fb)
 }
 

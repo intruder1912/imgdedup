@@ -33,11 +33,11 @@
 
 use std::fmt;
 use std::fs;
-use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::engine::{DuplicateGroup, files_equal_handles};
+use crate::regular_file::{is_not_regular, open_regular};
 
 /// How a file is removed. Injected so the apply logic is shared between
 /// `--apply` (trash) and `--apply --delete` (permanent), and mockable in tests.
@@ -299,12 +299,11 @@ fn revalidate(keeper: &Path, candidate: &Path) -> Result<(), SkipReason> {
         return Err(SkipReason::KeeperUnusable);
     }
 
-    let mut cand_file = match File::open(candidate) {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(SkipReason::Vanished),
-        Err(e) => return Err(SkipReason::Unverifiable(e.to_string())),
-    };
-    let mut keeper_file = match File::open(keeper) {
+    // `open_regular`, not `File::open` (issue #174): a FIFO swapped in since
+    // the type checks above would otherwise block this open forever; the
+    // type is re-checked on the open handle.
+    let mut cand_file = open_regular(candidate).map_err(candidate_open_error)?;
+    let mut keeper_file = match open_regular(keeper) {
         Ok(f) => f,
         Err(_) => return Err(SkipReason::KeeperUnusable),
     };
@@ -474,6 +473,19 @@ impl PathGuard {
 fn expected_parent(given: &Path, real_root: &Path, path: &Path) -> Option<PathBuf> {
     let rest = path.strip_prefix(given).ok()?;
     real_root.join(rest).parent().map(Path::to_path_buf)
+}
+
+/// Why the candidate could not be opened for re-validation. A non-regular file
+/// can only reach this through a race (the type checks above see one already
+/// in place), so the mapping is pinned by its own unit test.
+fn candidate_open_error(e: io::Error) -> SkipReason {
+    if e.kind() == io::ErrorKind::NotFound {
+        SkipReason::Vanished
+    } else if is_not_regular(&e) {
+        SkipReason::NotARegularFile
+    } else {
+        SkipReason::Unverifiable(e.to_string())
+    }
 }
 
 fn unverifiable(e: io::Error) -> SkipReason {
@@ -1331,6 +1343,67 @@ mod tests {
             &mut |_| {},
         );
         assert_eq!(out.skipped[0].reason, SkipReason::Vanished);
+    }
+
+    // ── Issue #174: a FIFO must never hang the apply ─────────────────────────
+
+    #[test]
+    fn candidate_open_errors_map_to_their_reasons() {
+        assert_eq!(
+            candidate_open_error(io::Error::from(io::ErrorKind::NotFound)),
+            SkipReason::Vanished
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let not_regular = open_regular(dir.path()).unwrap_err();
+        if cfg!(unix) {
+            assert_eq!(
+                candidate_open_error(not_regular),
+                SkipReason::NotARegularFile
+            );
+        }
+        assert!(matches!(
+            candidate_open_error(io::Error::other("boom")),
+            SkipReason::Unverifiable(e) if e == "boom"
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_candidate_is_skipped_promptly() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = write(&dir, "keep.jpg", b"DUPE");
+        let dup = write(&dir, "dup.jpg", b"DUPE");
+        let g = group(&keeper, &[&dup]);
+        let guard = guard(&dir);
+        fs::remove_file(&dup).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&dup)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        // In a thread with a timeout: a regression must fail, not hang.
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let out = apply(
+                &guard,
+                &[g],
+                ActionMode::Trash,
+                &MockRemover::new(),
+                &mut |_| {},
+            );
+            let _ = tx.send(out);
+        });
+        let out = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("apply must not block on a FIFO");
+        assert_eq!(out.skipped[0].reason, SkipReason::NotARegularFile);
+        assert!(out.removed.is_empty());
     }
 
     fn guard_for(root: &Path, follow_symlinks: bool) -> PathGuard {

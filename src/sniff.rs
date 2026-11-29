@@ -87,7 +87,6 @@ use crate::progress::ProgressSink;
 use crate::record::NoRecord;
 use crate::record::{RecordEvent, RunRecorder};
 use rayon::prelude::*;
-use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -329,7 +328,7 @@ pub fn filter_candidates_with_progress(
 /// crate handles partial headers gracefully for all supported formats (the
 /// minimum signature it needs is 2 bytes for BMP).
 fn read_header(path: &Path) -> std::io::Result<Vec<u8>> {
-    let mut file = File::open(path)?;
+    let mut file = crate::regular_file::open_regular(path)?;
     let mut buf = vec![0u8; HEADER_LEN];
     let n = file.read(&mut buf)?;
     buf.truncate(n);

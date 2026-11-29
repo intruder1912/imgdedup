@@ -14,6 +14,7 @@ mod keeper;
 mod output_file;
 mod progress;
 mod record;
+mod regular_file;
 mod report;
 mod safe_text;
 mod sniff;
