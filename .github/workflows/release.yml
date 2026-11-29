@@ -306,6 +306,15 @@ jobs:
       #
       # Fails on both triggers: a stranded draft needs a human, and every
       # later merge failing here is how it gets noticed.
+      #
+      # The normal path also refuses when the newest `v*` tag has no release
+      # at all (issue #168). semantic-release pushes the tag before it creates
+      # the draft, so a run that dies in between (v0.8.2: a GitHub-side error
+      # pushing its notes ref) leaves a tag that the next run would count as
+      # released — skipping it for good, with no draft for the check above to
+      # find. Only the newest tag is checked: older tags without a release
+      # (the v0.0.0 baseline, the pre-public history, v0.8.2 itself) are
+      # history, and a stranded tag is by construction the newest one.
       - name: Check draft releases
         if: env.BACKFILL_TAG != '' || steps.gate.outputs.proceed == 'true'
         env:
@@ -335,12 +344,28 @@ jobs:
           # Drafts are only listed for a token with push access, which this
           # job's `contents: write` is. `--paginate` because the newest
           # releases come first and a stranded draft can be on any page.
-          drafts="$(gh api --paginate "repos/$REPO/releases?per_page=100" \
-            --jq '.[] | select(.draft) | .tag_name')"
+          releases="$(gh api --paginate "repos/$REPO/releases?per_page=100" \
+            --jq '.[] | [.tag_name, (.draft | tostring)] | @tsv')"
+          drafts="$(printf '%s\n' "$releases" | awk -F '\t' '$2 == "true" { print $1 }')"
 
           if [ -z "$BACKFILL_TAG" ]; then
             if [ -n "$drafts" ]; then
               echo "::error::draft release(s) waiting: $(echo "$drafts" | tr '\n' ' ')— finish one with this workflow's 'tag' input, or delete it, before a new release is cut (docs/process/release.md)"
+              exit 1
+            fi
+            # The newest SemVer `v*` tag, by version order (releases are cut
+            # from `main` only, without pre-release suffixes, so `sort -V`
+            # orders them correctly). Names are filtered to the SemVer shape
+            # before anything echoes them.
+            re='^v[0-9]+\.[0-9]+\.[0-9]+$'
+            # Fetched on its own so an API error fails the step (fail closed);
+            # only "no matching tag" from grep is tolerated.
+            tags="$(gh api --paginate "repos/$REPO/git/matching-refs/tags/v" \
+              --jq '.[].ref | sub("^refs/tags/"; "")')"
+            newest="$(printf '%s\n' "$tags" | { grep -E "$re" || true; } | sort -V | tail -n 1)"
+            if [ -n "$newest" ] && [ "$newest" != "v0.0.0" ] &&
+              ! printf '%s\n' "$releases" | cut -f1 | grep -xF -- "$newest" >/dev/null; then
+              echo "::error::the newest tag $newest has no release — an earlier run pushed it and stopped before creating the draft. Create the draft (gh release create $newest -R $REPO --draft --verify-tag --generate-notes), then finish it with this workflow's 'tag' input (docs/process/release.md)"
               exit 1
             fi
             exit 0

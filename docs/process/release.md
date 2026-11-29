@@ -287,16 +287,23 @@ completes its checks in the meantime replaces it in the queue. That automatic
 run then fails at the draft check. Dispatch the repair again.
 
 **A tag with no release at all.** semantic-release pushes the tag before it
-creates the draft. If creating the draft fails (a GitHub API error), the tag
-exists with no release. The draft check does not catch it and the repair path
-refuses it. Create the draft by hand, then dispatch the repair:
+creates the draft. If the run dies in between (a GitHub API error, as with
+`v0.8.2`), the tag exists with no release. The next automatic release then
+fails with "the newest tag … has no release" (issue #168), and the repair path
+refuses the tag until a draft exists. Create the draft by hand, then dispatch
+the repair:
 
 ```sh
-gh release create v<version> --draft --verify-tag --generate-notes
-gh workflow run release.yml --ref main -f tag=v<version>
+gh release create v<version> -R intruder1912/imgdedup --draft --verify-tag --generate-notes
+gh workflow run release.yml -R intruder1912/imgdedup --ref main -f tag=v<version>
 ```
 
-Left alone, the next release simply skips that version number.
+`--generate-notes` writes GitHub's own notes format, not semantic-release's
+changelog; edit the draft's notes before dispatching the repair if they
+should match the other releases.
+
+Only the newest tag is checked: an older tag without a release (the `v0.0.0`
+baseline, the pre-public history, `v0.8.2`) is history and does not block.
 
 **A failure after publishing.** If the `publish` job fails at "Verify the
 release is immutable and attested", the release is **already public**. Do not
