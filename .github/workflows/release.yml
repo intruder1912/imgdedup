@@ -1,11 +1,17 @@
 name: Release
 
 # Releases — ADR-0015 (docs/adr/0015-release-publishing-tag-and-github-release.md),
-# amended 2026-08-02 for TASK-0211 (prebuilt binaries) and 2026-08-05 for
-# TASK-0333(b) (manual-only trigger).
+# amended 2026-08-02 for TASK-0211 (prebuilt binaries), 2026-08-05 for
+# TASK-0333(b) (manual-only trigger) and 2026-11-29 for issue #130 (draft-first
+# publishing, release immutability, automatic trigger again).
 #
 # semantic-release computes the SemVer bump from the Conventional Commit history,
-# creates the `v<version>` tag and the GitHub Release with generated notes.
+# creates the `v<version>` tag and the GitHub Release with generated notes — as
+# a DRAFT (`draftRelease` in .releaserc.json). The `assets` job attaches the
+# binaries to the draft, and the `publish` job verifies them and only then
+# publishes. The repository has release immutability enabled, so publishing
+# locks the assets and the tag for good: everything that can go wrong must go
+# wrong before that point, while the release is still an invisible draft.
 # Nothing is committed back to `main`: the tag lives in `refs/tags/*` and the
 # `main` ruleset targets `refs/heads/main`, so this needs no release bot, no PAT
 # and no protection bypass — only the workflow's own GITHUB_TOKEN with
@@ -21,51 +27,42 @@ name: Release
 # to prevent recursion — ADR-0015), so the binaries cannot be built by a separate
 # `on: push: tags:` workflow. The `assets` job below builds them in this same
 # workflow run instead, gated on the `release` job detecting that a new tag was
-# actually published.
+# actually created.
 
 on:
-  # Manual only, by owner ruling (2026-08-05, TASK-0333(b)). This workflow used
-  # to be triggered by every green CI run on `main`, i.e. every merge carrying a
-  # `feat:`/`fix:` published a version: 12 releases in four days, and the four-
-  # platform `assets` matrix below that each one starts cost 485 billed
-  # Actions minutes over that window — 27% of the repository's entire bill — for
-  # a private, single-maintainer project where nobody was waiting on any of
-  # those versions. Nothing is lost by cutting releases deliberately instead:
-  # semantic-release derives the next version from *all* Conventional Commits
-  # since the last tag, so one dispatch releases everything accumulated since
-  # the previous one, with the same version arithmetic.
+  # Automatic again, by owner ruling (2026-11-29, issue #130): every releasable
+  # merge to `main` ships a version. The 2026-08-05 manual-only ruling
+  # (TASK-0333(b)) existed because the four-platform `assets` matrix cost 27%
+  # of a private repository's Actions bill; the repository has been public
+  # since 2026-11-15, where standard GitHub-hosted runners are not billed, so
+  # that reason no longer holds (ADR-0015, amendment 2026-11-29).
   #
-  # The trigger it replaces (`workflow_run` on the CI workflow completing,
-  # filtered to a successful push-triggered run of `main`) had exactly one
-  # load-bearing property: a release could never be published from a commit
-  # whose checks were red or still running. That property is NOT dropped with
-  # it. It moves, deliberately and explicitly, into the "Verify the required
-  # checks are green" step below, which asks the checks API about the dispatched
-  # commit and fails the job unless the answer is an unambiguous success — a
-  # dispatcher's memory is not a security gate (ADR-0005). Making the check
-  # explicit also closes ADR-0015's recorded gap of *not* gating on the
-  # `Security` workflow: that gap existed only because `workflow_run` fires per
-  # workflow and coordinating a second one would have meant polling its
-  # status — which is precisely what this now does anyway.
-  #
-  # Two uses, distinguished by the `tag` input:
-  #  1. Leave `tag` empty — the normal path: cut a release from the ref this
-  #     workflow was dispatched against (which must be `main`, and must already
-  #     have a green CI run recorded for it).
-  #  2. Set `tag` to an existing `v*` tag: skip semantic-release entirely and
-  #     (re-)build + attach binaries for that already-published release. This
-  #     is the recovery path for a release whose assets job failed, and the
-  #     one-time path used to backfill v0.1.0 (published before this workflow
-  #     could build binaries). It asserts nothing about CI, on purpose: it
-  #     repairs a release that already exists and was gated when it was cut,
-  #     rather than deciding that anything should be released.
+  # Both `CI` and `Security` trigger this workflow, because a release needs
+  # both of their required contexts green for the same commit and each one
+  # finishes on its own schedule. Whichever completes second finds both green
+  # and releases; the run started by the first one finds the other still
+  # running and finishes green having done nothing. See the gate step below.
+  workflow_run:
+    workflows: [CI, Security]
+    types: [completed]
+  # Two manual uses, distinguished by the `tag` input:
+  #  1. Leave `tag` empty: cut a release from `main` by hand, e.g. after an
+  #     automatic run was skipped. Same gate as the automatic path, except
+  #     that anything short of green fails loudly instead of skipping.
+  #  2. Set `tag` to the tag of a release that is still a DRAFT: (re-)build
+  #     and attach its binaries, then publish it. This is the recovery path
+  #     for a run whose `assets` or `publish` job failed. A published release
+  #     cannot be repaired at all: release immutability (ADR-0015, amendment
+  #     2026-11-29) locks its assets and tag, so a broken published release
+  #     is fixed by cutting the next patch version. The path asserts nothing
+  #     about CI, on purpose: the draft was gated when its tag was cut.
   workflow_dispatch:
     inputs:
       tag:
         description: >-
-          Existing v* tag to (re-)build binaries for, e.g. v0.1.0. Leave empty
-          for the normal path. Skips semantic-release — use only to backfill
-          or recover assets for a release that already exists.
+          Tag of a DRAFT release to (re-)build binaries for and publish, e.g.
+          v0.8.0. Leave empty for the normal path. Refused for a release that
+          is already published.
         required: false
         type: string
         default: ""
@@ -74,24 +71,51 @@ permissions:
   contents: read
 
 concurrency:
-  # Never cancel a publishing run half-way through.
-  group: release-${{ github.workflow }}
+  # Never cancel a publishing run half-way through (`cancel-in-progress:
+  # false`). GitHub still keeps only ONE pending run per group: a newly queued
+  # run cancels the one waiting. A Release run is created for every completed
+  # CI and Security run, including every pull request's and the weekly cron's,
+  # and it joins its group before the job-level `if:` skips it. So only the
+  # runs that may release share the `release` group; every other run gets a
+  # group of its own and can never cancel a waiting release. Within `release`,
+  # a later `main` event replacing a waiting one loses nothing: it sees both
+  # contexts of a newer commit and releases everything accumulated. A waiting
+  # repair dispatch can still be replaced by an automatic run, which then
+  # fails at the draft check; dispatch the repair again.
+  #
+  # The condition must stay identical to the `release` job's `if:` below:
+  # a red or cancelled run of `main` in the group would replace a green
+  # attempt waiting there, then be skipped, delaying that release.
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch' ||
+    (github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.head_branch == 'main' &&
+    github.event.workflow_run.head_repository.full_name == github.repository))
+    && 'release' || format('release-noop-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   release:
     name: release
-    # No job-level `if:` any more. The previous one existed to sort a
-    # `workflow_run` event into "CI went green on a push to this repository's
-    # `main`" versus everything else (a red run, a still-running one, a fork
-    # PR's run reporting its own default branch as `main`). With
-    # `workflow_dispatch` as the only trigger none of those cases can occur:
-    # a dispatch never originates from a fork and only a principal with write
-    # access can start one. What remains — is this the right ref, and has it
-    # actually passed CI — is now asserted by the first step below, which fails
-    # loudly rather than skipping the job silently. A manual run that does
-    # nothing and says nothing is the wrong answer to a human who just asked
-    # for a release.
+    # Which `workflow_run` events may start a release (a dispatch always may:
+    # it never originates from a fork and needs write access). Restored from
+    # before TASK-0333(b), including TASK-0325's fork clause:
+    #  - `event == 'push'`: only the post-merge run on `main` — never a PR run
+    #    (a fork PR's run reports its base branch `main` as `head_branch`), and
+    #    never `security.yml`'s weekly `schedule:` run, which re-scans an
+    #    unchanged commit and has nothing new to release;
+    #  - `head_branch == 'main'` and `head_repository` is this repository;
+    #  - `conclusion == 'success'`: a red or cancelled CI/Security run is
+    #    reported by that workflow itself; repeating it here as a skipped
+    #    release adds nothing.
+    # A skipped job here is the normal outcome of most events, not a fault.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       # Create the tag, the git notes ref and the GitHub Release. Nothing else:
@@ -120,35 +144,55 @@ jobs:
       tag: ${{ steps.detect.outputs.tag }}
       version: ${{ steps.detect.outputs.version }}
     steps:
-      # First, and before the checkout: this step is what makes a manual
-      # release trigger safe (see the `on:` block above for what it replaces).
-      # It needs no working tree, and everything after it is either an install
-      # or a publish, so failing here costs a few seconds and touches nothing.
+      # First, and before the checkout: this step is what makes releasing
+      # safe. It needs no working tree, and everything after it is either an
+      # install or a publish, so stopping here costs a few seconds and touches
+      # nothing.
       #
-      # Skipped on the backfill path, which repairs the assets of a release
-      # that already exists rather than deciding to cut one — see use (2) in
-      # the trigger comment.
+      # It answers differently by trigger. A dispatch is a human asking for a
+      # release, so anything short of green FAILS the run, with every reason.
+      # A `workflow_run` event is one of two that each release attempt gets
+      # (CI's and Security's): the first to arrive normally finds the other
+      # workflow's context still running, so short of green it reports
+      # `proceed=false` with a notice and the run finishes green having done
+      # nothing; the second event finds both green. No release is lost: a
+      # context's check run completes before its workflow's `workflow_run`
+      # event fires, so the later event always sees both answers. A context
+      # that is red or cancelled is reported by its own workflow, and a newer
+      # merge's pair of events releases everything accumulated.
+      #
+      # Skipped on the draft-repair path, which finishes a release whose tag
+      # was already gated when it was cut — see use (2) in the trigger comment.
       - name: Verify the required checks are green for the commit being released
+        id: gate
         if: env.BACKFILL_TAG == ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          # The dispatched ref and the commit it resolved to when this run was
-          # created. Both are GitHub-authored (a ref name and a 40-hex SHA),
-          # but they reach the shell as environment variables anyway, per this
-          # file's rule for every value that a `run:` block consumes.
+          EVENT: ${{ github.event_name }}
+          # The dispatched ref, and the commit to release: the commit the
+          # completed CI/Security run tested (`workflow_run.head_sha`), or on a
+          # dispatch the commit the ref resolved to when this run was created.
+          # On `workflow_run`, `github.sha` is the default branch's tip at the
+          # time of the event, which need not be the commit that was tested.
+          # All GitHub-authored (a ref name and 40-hex SHAs), but they reach
+          # the shell as environment variables anyway, per this file's rule
+          # for every value that a `run:` block consumes.
           DISPATCH_REF: ${{ github.ref }}
-          HEAD_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
 
+          # The job-level `if:` already restricts `workflow_run` events to
+          # `main`; a dispatch can name any ref, so it is checked here.
+          #
           # `main` is the only branch .releaserc.json will release from and the
           # only one ADR-0003 protects. semantic-release would refuse anything
           # else on its own, but only after ~400 packages are installed, and
           # with a message about release branches rather than about the mistake
           # actually made. This also restores the `head_branch == 'main'`
           # clause of the trigger this replaced.
-          if [ "$DISPATCH_REF" != "refs/heads/main" ]; then
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$DISPATCH_REF" != "refs/heads/main" ]; then
             echo "::error::refusing to release from '$DISPATCH_REF' — releases are cut from refs/heads/main only"
             exit 1
           fi
@@ -211,7 +255,11 @@ jobs:
             if [ "$status" = "completed" ] && [ "$conclusion" = "success" ]; then
               echo "$context: success"
             else
-              echo "::error::required check '$context' is not green for $HEAD_SHA (status=$status, conclusion=$conclusion)"
+              # An expected state on the automatic path (see above), so not
+              # an error annotation there.
+              level=error
+              if [ "$EVENT" = "workflow_run" ]; then level=notice; fi
+              echo "::$level::required check '$context' is not green for $HEAD_SHA (status=$status, conclusion=$conclusion)"
               failed=1
             fi
           done
@@ -220,11 +268,76 @@ jobs:
           # reason ci.yml's `checks` job runs all of its steps: one dispatch
           # should surface every reason it was refused, not just the first.
           if [ "$failed" -ne 0 ]; then
+            if [ "$EVENT" = "workflow_run" ]; then
+              echo "::notice::not releasing $HEAD_SHA from this event — its required checks are not all green yet; the other workflow's completion triggers the next attempt"
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "::error::refusing to release $HEAD_SHA — wait for its checks to finish green (or re-run them), then dispatch this workflow again"
             exit 1
           fi
+          echo "sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+
+      # Drafts are where a release waits between its tag being cut and its
+      # binaries being verified and published (ADR-0015, amendment
+      # 2026-11-29). A draft left behind means an earlier run's `assets` or
+      # `publish` job failed. On the normal path that refuses a new release:
+      # semantic-release counts the draft's tag as released, so carrying on
+      # would cut the next version and strand the draft for good. On the
+      # repair path it is the opposite check: the tag given must belong to a
+      # draft, because a published release cannot be changed any more.
+      #
+      # Fails on both triggers: a stranded draft needs a human, and every
+      # later merge failing here is how it gets noticed.
+      - name: Check draft releases
+        if: env.BACKFILL_TAG != '' || steps.gate.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DISPATCH_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "$BACKFILL_TAG" ]; then
+            # The repair path skips the gate step, so its two input checks
+            # are made here. First the shape of the free-text input, before
+            # it is echoed anywhere (a log line starting `::` would be read
+            # as a workflow command); the same pattern as `detect` below.
+            re='^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$'
+            if [[ ! "$BACKFILL_TAG" =~ $re ]]; then
+              echo "::error::the 'tag' input is not a v<major>.<minor>.<patch> tag"
+              exit 1
+            fi
+            # Then the ref: a dispatch runs the `release.yml` of the ref it
+            # names, and `assets`/`publish` must be `main`'s.
+            if [ "$DISPATCH_REF" != "refs/heads/main" ]; then
+              echo "::error::refusing to repair from '$DISPATCH_REF' — dispatch with --ref main"
+              exit 1
+            fi
+          fi
+          # Drafts are only listed for a token with push access, which this
+          # job's `contents: write` is. `--paginate` because the newest
+          # releases come first and a stranded draft can be on any page.
+          drafts="$(gh api --paginate "repos/$REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft) | .tag_name')"
+
+          if [ -z "$BACKFILL_TAG" ]; then
+            if [ -n "$drafts" ]; then
+              echo "::error::draft release(s) waiting: $(echo "$drafts" | tr '\n' ' ')— finish one with this workflow's 'tag' input, or delete it, before a new release is cut (docs/process/release.md)"
+              exit 1
+            fi
+            exit 0
+          fi
+
+          if ! printf '%s\n' "$drafts" | grep -qxF -- "$BACKFILL_TAG"; then
+            echo "::error::'$BACKFILL_TAG' is not a draft release — a published release cannot be repaired; cut the next patch version instead (docs/process/release.md)"
+            exit 1
+          fi
+          echo "$BACKFILL_TAG is a draft release: rebuilding its binaries and publishing it"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.BACKFILL_TAG != '' || steps.gate.outputs.proceed == 'true'
         with:
           # Full history *and all tags* — `fetch-depth: 0` makes checkout use
           # its all-history refspec, which includes `+refs/tags/*:refs/tags/*`
@@ -232,15 +345,15 @@ jobs:
           # detection, and the backfill tag lookup all depend on tags being
           # present.
           fetch-depth: 0
-          # The dispatched commit — the same `github.sha` the step above just
-          # proved has a green `ci-gate` and `security` — or (backfill) the tag
-          # to rebuild. Checkout credentials are persisted (the default) on
-          # purpose: semantic-release pushes the tag through this remote.
-          ref: ${{ env.BACKFILL_TAG || github.sha }}
+          # The commit the gate step just proved has a green `ci-gate` and
+          # `security`, or (repair) the draft's tag to rebuild. Checkout
+          # credentials are persisted (the default) on purpose:
+          # semantic-release pushes the tag through this remote.
+          ref: ${{ env.BACKFILL_TAG || steps.gate.outputs.sha }}
 
       - name: Check the version line is bootstrapped
         id: bootstrap
-        if: env.BACKFILL_TAG == ''
+        if: env.BACKFILL_TAG == '' && steps.gate.outputs.proceed == 'true'
         # With no `v*` tag present, semantic-release treats the whole history as
         # the first release and would publish v1.0.0. The first release was cut
         # deliberately (TASK-0211) after a one-time `v0.0.0` baseline tag — see
@@ -346,8 +459,10 @@ jobs:
     if: needs.release.outputs.released == 'true'
     runs-on: ${{ matrix.os }}
     permissions:
-      # `gh release upload` against the tag the release job just published (or
-      # was told to backfill). No other write access is used or needed.
+      # `gh release upload` to the draft release the release job just created
+      # (or was told to repair). No other write access is used or needed.
+      # Uploading — and `--clobber` replacing an asset on a re-run — only
+      # works while the release is a draft; `publish` locks it afterwards.
       contents: write
     defaults:
       run:
@@ -440,3 +555,110 @@ jobs:
             "${{ steps.package.outputs.file }}.sha256" \
             --repo "${{ github.repository }}" \
             --clobber
+
+  # The last step of a release, and the only one that cannot be undone. With
+  # release immutability enabled on the repository (ADR-0015, amendment
+  # 2026-11-29), publishing the draft locks its assets and its tag for good:
+  # no re-upload, no replacement, and even deleting the release leaves the tag
+  # name unusable. So the draft is checked first, completely, and published
+  # only if every check passes.
+  #
+  # `needs: assets` with GitHub's implicit `success()`: if any platform leg
+  # failed or was cancelled, this job is skipped and the release stays an
+  # invisible draft — the safe way to fail. Finish it by dispatching this
+  # workflow with the draft's tag (use (2) in the trigger comment), which
+  # rebuilds the binaries and comes back here.
+  publish:
+    name: publish
+    needs: [release, assets]
+    if: needs.release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      # Download the draft's assets and flip it to published.
+      contents: write
+      # Read the release attestation `gh release verify`/`verify-asset` check
+      # (`GET /repos/{owner}/{repo}/attestations/{digest}`). Without it the
+      # call is refused, and gh reports only "no attestations found".
+      attestations: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ needs.release.outputs.tag }}
+      # One per `assets` matrix leg, with its archive extension. Keep in step
+      # with the matrix: a leg added there without being added here makes this
+      # job refuse to publish (an unexpected asset), never publish silently.
+      EXPECTED: >-
+        x86_64-unknown-linux-gnu.tar.gz
+        aarch64-apple-darwin.tar.gz
+        x86_64-apple-darwin.tar.gz
+        x86_64-pc-windows-msvc.zip
+    steps:
+      - name: Verify the draft's assets
+        run: |
+          set -euo pipefail
+
+          # Still a draft? A release published by some other route is out of
+          # this job's hands: its assets may already be locked.
+          is_draft="$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)"
+          if [ "$is_draft" != "true" ]; then
+            echo "::error::$TAG is not a draft release — refusing to publish it"
+            exit 1
+          fi
+
+          # Exactly the expected files: each archive and its .sha256, nothing
+          # missing and nothing extra.
+          expected="$(for leg in $EXPECTED; do
+            echo "imgdedup-$TAG-$leg"
+            echo "imgdedup-$TAG-$leg.sha256"
+          done | sort)"
+          actual="$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | sort)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::$TAG's assets are not exactly the expected set"
+            diff <(echo "$expected") <(echo "$actual") || true
+            exit 1
+          fi
+
+          # Every archive matches its checksum, as downloaded from the draft —
+          # the same bytes a user will get once it is published.
+          dir="$RUNNER_TEMP/assets"
+          mkdir -p "$dir"
+          gh release download "$TAG" --repo "$REPO" --dir "$dir"
+          cd "$dir"
+          for f in *.sha256; do
+            sha256sum -c "$f"
+          done
+
+      - name: Publish the release
+        run: gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+
+      # After publishing, because before it there is nothing to check: the
+      # repository setting itself can only be read with administration
+      # access, which a GITHUB_TOKEN cannot be given, and a draft is never
+      # immutable. If the setting was switched off, this release is already
+      # public but NOT protected; the run fails so that a human sees it.
+      - name: Verify the release is immutable and attested
+        run: |
+          set -euo pipefail
+          immutable="$(gh release view "$TAG" --repo "$REPO" --json isImmutable --jq .isImmutable)"
+          if [ "$immutable" != "true" ]; then
+            echo "::error::$TAG was published but is NOT immutable — release immutability is off in the repository settings (docs/process/release.md)"
+            exit 1
+          fi
+          # The release attestation GitHub creates for an immutable release,
+          # then each archive against it, using the files downloaded above.
+          # Retried: the attestation is created on publication and gh does not
+          # wait for it.
+          retry() {
+            local n
+            for n in 1 2 3 4 5; do
+              if "$@"; then return 0; fi
+              echo "attempt $n failed; retrying in 10 s"
+              sleep 10
+            done
+            "$@"
+          }
+          retry gh release verify "$TAG" --repo "$REPO"
+          cd "$RUNNER_TEMP/assets"
+          for leg in $EXPECTED; do
+            retry gh release verify-asset "$TAG" "imgdedup-$TAG-$leg" --repo "$REPO"
+          done

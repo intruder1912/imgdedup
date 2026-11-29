@@ -131,7 +131,8 @@ bypass, no long-lived secret, and ADR-0003 stays exactly as written.
   `workflow_run.head_sha` — the exact commit CI validated. If a newer commit
   reaches `main` in the meantime, semantic-release detects that the checkout is
   behind and skips; the next merge's run then releases everything accumulated,
-  so nothing is lost. *(That last clause lapsed with the trigger: there is no
+  so nothing is lost. *(Restored 2026-11-29 with the automatic trigger, see the
+  amendment of that date. That last clause lapsed with the trigger: there is no
   "next merge's run" any more. A dispatch whose `github.sha` fell behind
   `main`'s tip — a merge landing in the seconds between dispatch and checkout —
   still skips, but now finishes green having published nothing and retries
@@ -607,6 +608,164 @@ local rehearsal of the literal `x86_64-unknown-linux-gnu` leg on Apple Silicon
 — is named rather than hidden, and does not regress anything: CI still builds
 and verifies that exact leg on every real release, unaffected by this tool.
 
+## Amendment 2026-11-29 — draft-first publishing, release immutability, automatic releases again (issue #130)
+
+**Owner rulings, 2026-11-29:** turn on GitHub's release immutability; publish
+every release as a draft first and make it public only once its binaries are
+verified; release automatically again on every releasable merge to `main`; and
+let the `tag` input repair only a release that is still a draft. The decision
+this ADR records — tag + GitHub Release, no commit back, `GITHUB_TOKEN` with
+`contents: write` — is unchanged.
+
+**Why immutability.** The binaries are unsigned (see the 2026-08-02 amendment),
+so a user's only integrity check is the `.sha256` file published next to each
+archive, and whoever can replace an archive can replace its checksum too. With
+[immutable releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases)
+enabled, a published release's assets cannot be added, replaced or deleted, and
+its tag cannot be moved or deleted while the release exists. That holds against
+anyone, including a leaked token or a compromised workflow. It is the cheapest
+integrity guarantee available. GitHub also creates a release attestation for
+each immutable release, which `gh release verify` and `gh release verify-asset`
+check. What the documentation says, as read on 2026-11-29:
+
+- Only the assets and the tag are locked. The title, the notes and the
+  pre-release/latest flags stay editable.
+- Drafts are not affected. GitHub's own guidance is to create a draft, attach
+  every asset, then publish.
+- Enabling it applies to releases published **afterwards** only. `v0.7.0` and
+  earlier stay mutable.
+- A deleted immutable release frees its tag for deletion, but the tag name can
+  never be used again, not even in a re-created repository of the same name.
+
+**Why the workflow had to change.** semantic-release used to publish the
+release in the `release` job, and the `assets` job then uploaded the archives
+to the already public release. Under immutability every release would come out
+with no binaries, and the old backfill path (re-run `assets` for an existing
+release) would stop working too.
+
+**The new shape.**
+
+- **`.releaserc.json`** sets `draftRelease: true` on `@semantic-release/github`.
+  semantic-release still creates and pushes the `v<version>` tag itself (core,
+  before any publish plugin runs), so the tag-diff detection is unchanged, but
+  the GitHub Release it creates is a draft.
+- **`assets`** uploads to the draft, as before. `--clobber` stays, so a re-run
+  of a failed leg can replace a half-uploaded file, which a draft still allows.
+- **`publish`**, a new final job, `needs: [release, assets]`, so it is skipped
+  if any leg failed or was cancelled. It checks that the release is still a
+  draft. It checks that its assets are **exactly** one archive and one `.sha256`
+  per matrix leg (the leg list is repeated in the job; a mismatch refuses to
+  publish rather than publishing a partial release). It downloads them and runs
+  `sha256sum -c` on each. Only then does it publish (`gh release edit --draft=false
+  --latest`). Afterwards it asserts the release reports `isImmutable: true` and
+  runs `gh release verify` plus `gh release verify-asset` for every archive.
+- **The immutability check comes after publishing, by necessity.** The
+  repository setting (`GET /repos/{owner}/{repo}/immutable-releases`) needs
+  administration access, which a `GITHUB_TOKEN` cannot be granted, and a draft
+  is never immutable. So a release published while the setting is off is caught
+  one step too late to stop it, but it fails the run, so it cannot go
+  unnoticed.
+- **A failed run leaves a draft, which is the safe way to fail.** A draft is
+  invisible to the public and still editable. The `release` job now refuses to
+  cut a new version while any draft exists: semantic-release counts the draft's
+  tag as released, so carrying on would cut the next version and strand the
+  draft for good. That check fails on both triggers, because a stranded draft
+  needs a human.
+
+**The repair path, narrowed.** The `tag` input now accepts only the tag of a
+**draft** release, dispatched against `main`, and is checked against the SemVer
+tag pattern before it is used or echoed. The run rebuilds its binaries (`assets`) and goes through
+`publish` like a normal release. A published release cannot be repaired at all:
+it is immutable, so a defect in it is fixed by cutting the next patch version.
+Deleting it would not help either, since its tag name could never be reused.
+The `v0.1.0` backfill this path was first written for is history. The GitHub
+Releases `v0.1.0`–`v0.6.0` were deleted on 2026-11-14 (tags kept; see
+[ADR-0020](0020-relicense-mit-or-apache-2.0.md)), so the only published release
+the narrowing affects is `v0.7.0`, whose assets are complete.
+
+**Automatic releases again.** The 2026-08-05 amendment removed the
+`workflow_run` trigger for one reason: the four-platform `assets` matrix cost
+27% of a **private** repository's Actions bill. The repository has been public
+since 2026-11-15, and GitHub-hosted standard runners are
+[free for public repositories](https://docs.github.com/en/billing/concepts/product-billing/github-actions),
+so the reason no longer holds and the owner asked for the per-merge cadence
+semantic-release is built for. `workflow_dispatch` stays, for a release by hand
+and for the repair path.
+
+- **Triggered by both `CI` and `Security`** (`workflow_run`, `types:
+  [completed]`). The release gate requires `ci-gate` **and** `security` green
+  for the commit (2026-08-05 amendment), and they come from two workflows that
+  finish independently. Each completion triggers an attempt. The first normally
+  finds the other context still running and stops; the second finds both green
+  and releases. The two completions cannot both miss: a context's check run is
+  completed before its workflow's `workflow_run` event fires, so the later of
+  the two attempts always sees both results. If both attempts see both green,
+  the `concurrency` group runs them one after the other, and the second finds
+  nothing new to release, or, if the first left a draft behind, fails at the
+  draft check too, which only repeats the alert.
+- **The `concurrency` group is narrowed to runs that may release.** GitHub
+  keeps one running and **one pending** run per group, and a newly queued run
+  cancels the pending one, even with `cancel-in-progress: false`. A Release
+  run is created for every completed CI and Security run, every pull
+  request's and the weekly cron's included, and it joins its group before the
+  job-level `if:` skips it. With one shared group, any pull request finishing
+  while a release ran would cancel the waiting attempt for the next merge, and
+  that merge would go unreleased until a later one. So only a dispatch or a
+  successful `push` run of this repository's `main` joins the `release` group; every
+  other run gets a group named after its own run id. Inside the `release`
+  group, a newer `main` event replacing a waiting one loses nothing (it sees
+  a newer commit's two contexts and releases everything accumulated). A
+  waiting repair dispatch can still be replaced by an automatic run, which
+  then fails at the draft check; the repair is dispatched again. The old
+  CI-only trigger had the same flaw, less visibly.
+- **The job-level `if:` from before TASK-0333(b) is restored** for
+  `workflow_run` events, including TASK-0325's fork clause:
+  `conclusion == 'success'`, `event == 'push'`, `head_branch == 'main'`, and
+  `head_repository` is this repository. `event == 'push'` also excludes
+  `security.yml`'s weekly `schedule:` run, which re-scans an unchanged commit.
+- **The gate step's answer depends on the trigger.** On a dispatch, anything
+  short of green fails the run, as since 2026-08-05: a human asked for a
+  release. On `workflow_run` it reports a notice and the run finishes green
+  having done nothing, because that is the expected outcome of the first of
+  the two attempts. A context that is genuinely red or cancelled is reported by
+  its own workflow, and a newer merge releases everything accumulated. The
+  commit released is `workflow_run.head_sha`, the commit that was tested, not
+  `github.sha`, which on that event is the default branch's tip.
+- The 2026-08-05 gate itself is unchanged: `app_id`-pinned, every check run
+  must be green, `checks: read` only.
+
+**Two failures the repair path does not cover**, both documented in
+`docs/process/release.md`:
+
+- **A tag without any release.** semantic-release pushes the tag before
+  `@semantic-release/github` creates the draft, so an API failure in between
+  leaves a tag with no release object. The draft check passes and the repair
+  path refuses ("not a draft"). The owner creates the draft by hand (`gh
+  release create v<version> --draft --verify-tag --generate-notes`) and
+  dispatches the repair.
+  Left alone, the next release silently skips that version number.
+- **A failure after publishing.** A red immutability or attestation check
+  means the release is already public. It cannot be re-run or repaired. If it
+  came out mutable, the setting is switched on, and that one release stays
+  mutable. A defect is fixed by the next patch version, which needs a real
+  `fix:` commit merged through a PR; the title, the notes and the "latest"
+  flag stay editable in the meantime.
+
+**Consequences.**
+
+- Every `feat:`/`fix:` merge publishes a version again, with no action needed.
+- Releases cut from now on cannot be altered by anyone. The cost is that a
+  mistake in a published release can only be fixed forward, with a new
+  version.
+- The setting is switched on once, by the owner or with the owner's approval
+  (`gh api -X PUT repos/{owner}/{repo}/immutable-releases`), and must be on
+  before the first release cut by this workflow. `docs/process/release.md`
+  says how to check it.
+- Not verified ahead of time: the new flow runs for real only on the first
+  releasable merge. Its failure modes up to the publish step all leave a draft,
+  so nothing public is at risk until that step. `make release-dry-run` still
+  previews the version and notes.
+
 ## Links
 
 - [semantic-release configuration](https://semantic-release.gitbook.io/semantic-release/usage/configuration)
@@ -615,4 +774,6 @@ and verifies that exact leg on every real release, unaffected by this tool.
   — protection rules target branches; tag protection is a separate ruleset.
 - [Triggering a workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
   — `GITHUB_TOKEN`-triggered events do not create workflow runs.
+- [Immutable releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases)
+  — what is locked on publication, and the draft-first guidance.
 - [`../process/release.md`](../process/release.md) — the operational procedure.

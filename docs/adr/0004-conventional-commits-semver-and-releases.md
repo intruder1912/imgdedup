@@ -48,6 +48,9 @@ work merges.
   choice of tooling and the version arithmetic here are unchanged; only the
   cadence is, and it moves toward option 2's "extra human gate" without its
   release-PR machinery.)*
+  *(Amended again 2026-11-29 by the [draft-first and immutability amendment to ADR-0015](0015-release-publishing-tag-and-github-release.md#amendment-2026-11-29--draft-first-publishing-release-immutability-automatic-releases-again-issue-130):
+  publishing is back on merge, once the merged commit's required checks are
+  green, so the merge is again the human gate.)*
 
 ### Phase 0 status — resolved 2026-08-02 by [ADR-0015](0015-release-publishing-tag-and-github-release.md)
 

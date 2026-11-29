@@ -71,10 +71,17 @@ Security is a gate on every change, not an afterthought:
   See [ADR-0003](docs/adr/0003-main-branch-protection-and-merge-model.md).
 - **Least privilege** for CI: workflows default to `contents: read` and jobs
   widen only where they must. The only `contents: write` in the repository is
-  in [`release.yml`](.github/workflows/release.yml) — its `release` job creates
-  the tag and GitHub Release, its `assets` job uploads the built binaries — and
-  that workflow is **manual-dispatch only**, so no pull request and no push can
-  start it.
+  in [`release.yml`](.github/workflows/release.yml): its `release` job creates
+  the tag and a draft GitHub Release, its `assets` job uploads the built
+  binaries to the draft, and its `publish` job verifies and publishes it. The
+  workflow is started by completed `CI` and `Security` runs and by manual
+  dispatch, but its write-scoped jobs run only for a successful `push` run on
+  this repository's `main` (never for a pull request, a fork or the weekly
+  scan) or a dispatch by someone with write access, and only once `ci-gate`
+  and `security` are green for that commit (a repair of a draft excepted, whose
+  tag was gated when it was cut). Published releases are
+  **immutable**: their binaries and tag cannot be changed afterwards, by
+  anyone (see [`docs/process/release.md`](docs/process/release.md)).
 
 See [`docs/adr/0005-mandatory-tdd-and-security-gate.md`](docs/adr/0005-mandatory-tdd-and-security-gate.md)
 for the full security-gate decision.
