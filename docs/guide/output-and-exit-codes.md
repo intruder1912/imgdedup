@@ -1024,7 +1024,7 @@ imgdedup --exit-code ./photos
 |---|---|
 | `0` | Success. With `--exit-code`, also means no duplicates were found. |
 | `1` | Run-level error — e.g. an input path could not be scanned, an [`--output`](#--output-file-a-durable-record-of-the-run) record could not be written while the run was in progress, or the report could not be written to standard output — for example, whatever was reading it had gone away, or the disk filled up behind a `>` redirect. In both of the last two cases the run itself still completed. Takes precedence over `3`. |
-| `2` | Usage error — invalid arguments, an `--output` file that cannot be created, or an existing `--output` file the tool [will not replace](#if-the-file-already-exists) (all checked before anything is scanned). |
+| `2` | Usage error — invalid arguments, an `--output` file that cannot be created, an existing `--output` file the tool [will not replace](#if-the-file-already-exists), or `--apply --delete` over files spread across more folders than imgdedup can hold open (pass the folders instead; see [Removing duplicates safely](removing-duplicates-safely.md#re-validated-at-apply-time)) — all checked before anything is scanned. |
 | `3` | Duplicates were found. Only emitted when `--exit-code` is passed. |
 
 A note on pipes: when the program reading standard output stops before the

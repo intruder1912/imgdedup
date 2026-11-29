@@ -42,8 +42,9 @@ mimalloc = "0.1.52"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 # Handle-based removal for --delete (ADR-0024): openat/fstatat/unlinkat as safe
-# calls, so imgdedup itself needs no `unsafe` on Unix.
-rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
+# calls, so imgdedup itself needs no `unsafe` on Unix; `process` for raising the
+# open-file limit (issue #176).
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "process"] }
 
 # Handle-based removal for --delete on Windows (ADR-0024): relative NtCreateFile
 # and delete by handle. The same 0.61 already ships via clap and same-file; these

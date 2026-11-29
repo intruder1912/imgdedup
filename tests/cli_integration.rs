@@ -1726,3 +1726,73 @@ fn a_closed_stdout_exits_1_even_with_exit_code_flag() {
         .expect("run");
     assert_eq!(out.status.code(), Some(1), "not 3: the report was lost");
 }
+
+/// Issue #176: `--apply --delete` holds one directory handle per distinct
+/// scan-root folder for the whole run. Under a hard open-file limit too low to
+/// raise, a set of file roots spread over more folders than half that limit is
+/// refused up front (exit 2) — before anything is scanned or removed.
+#[cfg(unix)]
+#[test]
+fn too_many_root_folders_for_the_open_file_limit_are_refused_before_scanning() {
+    let tree = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for i in 0..40 {
+        let d = tree.path().join(format!("d{i}"));
+        fs::create_dir(&d).unwrap();
+        let f = d.join("x.jpg");
+        fs::write(&f, b"same").unwrap();
+        files.push(f);
+    }
+    let bin = assert_cmd::cargo::cargo_bin("imgdedup");
+    let mut script = format!("ulimit -n 64 && exec '{}' --apply --delete", bin.display());
+    for f in &files {
+        script.push_str(&format!(" '{}'", f.display()));
+    }
+    let out = std::process::Command::new("sh")
+        .args(["-c", &script])
+        .output()
+        .expect("run");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");
+    assert!(
+        stderr.contains("pass the folders themselves"),
+        "stderr: {stderr}"
+    );
+    assert!(files.iter().all(|f| f.exists()), "nothing may be removed");
+}
+
+/// Issue #176, the case the limit raise exists for: a *soft* limit too low for
+/// the root folders, with room above it. The raise must happen before the
+/// roots are opened, so every folder gets its handle and the run succeeds.
+#[cfg(unix)]
+#[test]
+fn a_raisable_soft_limit_is_raised_before_the_root_folders_are_opened() {
+    let tree = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for i in 0..100 {
+        let d = tree.path().join(format!("d{i}"));
+        fs::create_dir(&d).unwrap();
+        for name in ["a.png", "b.png"] {
+            let f = d.join(name);
+            fs::write(&f, image_bytes(ImageFormat::Png, i, 64)).unwrap();
+            files.push(f);
+        }
+    }
+    let bin = assert_cmd::cargo::cargo_bin("imgdedup");
+    let mut script = format!(
+        "ulimit -S -n 64 && exec '{}' --apply --delete --no-progress",
+        bin.display()
+    );
+    for f in &files {
+        script.push_str(&format!(" '{}'", f.display()));
+    }
+    let out = std::process::Command::new("sh")
+        .args(["-c", &script])
+        .output()
+        .expect("run");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+    assert!(!stderr.contains("Too many open files"), "stderr: {stderr}");
+    let left = files.iter().filter(|f| f.exists()).count();
+    assert_eq!(left, 100, "one of each pair is removed, one kept");
+}

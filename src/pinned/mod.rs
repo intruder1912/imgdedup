@@ -173,8 +173,8 @@ impl RootHandles {
         Ok((dir, names, name))
     }
 
-    #[cfg(test)]
-    fn distinct_dirs(&self) -> usize {
+    /// How many distinct directory handles are held (issue #176).
+    pub(crate) fn distinct_dirs(&self) -> usize {
         let mut seen: Vec<*const Dir> = Vec::new();
         for root in &self.roots {
             if let Ok(dir) = &root.dir {
@@ -186,6 +186,33 @@ impl RootHandles {
         }
         seen.len()
     }
+}
+
+/// Raise the soft open-file limit as far as the system allows (Unix), so the
+/// root handles `--apply --delete` holds for the whole run cannot starve the
+/// scan of file descriptors (issue #176). Returns the resulting soft limit, or
+/// `None` where there is no such limit (Windows) or it is unlimited.
+pub(crate) fn raise_open_file_limit() -> Option<u64> {
+    sys::raise_open_file_limit()
+}
+
+/// Refuse a `--apply --delete` run that would hold more directory handles
+/// than half the open-file limit: the other half is left to the scan itself.
+/// The fix for the user is to name the folders instead of thousands of files
+/// spread across them.
+pub(crate) fn check_handle_budget(distinct_dirs: usize, limit: Option<u64>) -> Result<(), String> {
+    let Some(limit) = limit else {
+        return Ok(());
+    };
+    let budget = limit / 2;
+    if distinct_dirs as u64 > budget {
+        return Err(format!(
+            "--apply --delete would keep {distinct_dirs} folders open for the whole run, \
+             more than imgdedup can hold here (at most {budget}: half the open-file limit \
+             of {limit}); pass the folders themselves instead of the files in them"
+        ));
+    }
+    Ok(())
 }
 
 fn parent_or_dot(path: &Path) -> &Path {
@@ -268,6 +295,30 @@ mod tests {
             })
             .collect();
         assert_eq!(RootHandles::capture(&files, false).distinct_dirs(), 1);
+    }
+
+    #[test]
+    fn the_handle_budget_is_half_the_open_file_limit() {
+        assert!(check_handle_budget(10, None).is_ok(), "no limit, no budget");
+        assert!(check_handle_budget(128, Some(256)).is_ok());
+        let e = check_handle_budget(129, Some(256)).unwrap_err();
+        assert!(
+            e.contains("129 folders") && e.contains("pass the folders themselves"),
+            "{e}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn raising_the_open_file_limit_never_lowers_it() {
+        let before = rustix::process::getrlimit(rustix::process::Resource::Nofile).current;
+        let after = raise_open_file_limit();
+        match (before, after) {
+            (Some(b), Some(a)) => assert!(a >= b, "{a} < {b}"),
+            // Raised to unlimited (possible on some BSDs), or already so.
+            (_, None) => {}
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]
