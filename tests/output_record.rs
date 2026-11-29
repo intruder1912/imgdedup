@@ -508,6 +508,10 @@ fn run_with_file_size_limit(args: &[&std::ffi::OsStr]) -> std::process::Output {
 
 #[cfg(unix)]
 #[test]
+// Not under `cargo llvm-cov` (ADR-0023): the child runs with `ulimit -f 1`,
+// which also truncates the instrumented binary's own .profraw file, and one
+// corrupt profile makes the whole coverage report fail to merge.
+#[cfg_attr(coverage, ignore = "ulimit -f also truncates the coverage profile")]
 fn a_record_that_hits_the_file_size_limit_does_not_stop_the_run() {
     // AC-28a on every Unix: same product behavior as the `/dev/full` test,
     // but runnable on macOS. `ulimit -f 1` is one block: 512 bytes under dash,
@@ -561,6 +565,10 @@ fn a_record_that_hits_the_file_size_limit_does_not_stop_the_run() {
 
 #[cfg(unix)]
 #[test]
+// Not under `cargo llvm-cov` (ADR-0023): the child runs with `ulimit -f 1`,
+// which also truncates the instrumented binary's own .profraw file, and one
+// corrupt profile makes the whole coverage report fail to merge.
+#[cfg_attr(coverage, ignore = "ulimit -f also truncates the coverage profile")]
 fn a_record_write_failure_never_interrupts_an_apply_on_any_unix() {
     use std::ffi::OsStr;
     let tree = tempfile::tempdir().unwrap();

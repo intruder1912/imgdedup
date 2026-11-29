@@ -87,6 +87,12 @@ larger scale/benchmark tests (`tests/scale.rs`) are `#[ignore]`d by default and
 only run via `make scale`; a plain `cargo test` or `make validate` is fast and
 fully self-contained.
 
+CI also enforces a **test coverage floor** of 95% of lines (Linux,
+[ADR-0023](docs/adr/0023-test-coverage-floor-and-reporting.md)). Check it
+locally with `make coverage` (needs `cargo-llvm-cov` and `rustup component add
+llvm-tools`). If a change drops under the floor, add tests; the floor is never
+lowered to let a PR pass.
+
 ## Commits & PRs
 
 - Format: `type(scope): subject` — e.g. `feat(scan): add recursive directory walk`.
