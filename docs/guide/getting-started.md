@@ -9,9 +9,22 @@ This page gets you from nothing to a first, safe scan.
 ### Prebuilt binary (recommended)
 
 Each [GitHub Release](https://github.com/intruder1912/imgdedup/releases)
-carries a binary archive for four platforms: `x86_64-unknown-linux-gnu`,
-`aarch64-apple-darwin` (Apple Silicon), `x86_64-apple-darwin` (Intel Mac), and
-`x86_64-pc-windows-msvc`. Download the archive for your platform and the
+carries a binary archive per platform. Pick the target for your system:
+
+| System | Target |
+|---|---|
+| Linux, x86_64, glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40+) | `x86_64-unknown-linux-gnu` |
+| Linux, x86_64, any distribution (static; Alpine, older glibc) | `x86_64-unknown-linux-musl` |
+| Linux, ARM64 (e.g. Raspberry Pi 4/5 with a 64-bit OS, ARM servers) | `aarch64-unknown-linux-musl` |
+| macOS, Apple Silicon | `aarch64-apple-darwin` |
+| macOS, Intel | `x86_64-apple-darwin` |
+| Windows, x64 | `x86_64-pc-windows-msvc` |
+| Windows on ARM | `aarch64-pc-windows-msvc` |
+
+The two `musl` targets and the Windows-on-ARM target ship from the release
+after `v0.7.0` on; `v0.7.0` has the other four. The `musl` builds are statically
+linked, so they run on any Linux; on x86_64 the `gnu` build is somewhat
+faster where your system can run it. Download the archive for your platform and the
 `.sha256` file next to it from the
 [latest release](https://github.com/intruder1912/imgdedup/releases/latest),
 in a browser or with `curl`:

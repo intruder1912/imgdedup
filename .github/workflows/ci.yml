@@ -314,7 +314,7 @@ jobs:
             revert
 
   rust:
-    name: rust (${{ matrix.os }})
+    name: rust (${{ matrix.os }}${{ matrix.target && format(', {0}', matrix.target) || '' }})
     needs: checks
     # A manual run is an explicit request for this matrix, so it is honoured
     # regardless of what the paths filter says changed (the filter's non-PR
@@ -367,8 +367,17 @@ jobs:
       # entry whose `skipped` result `ci-gate` would have to distinguish from a
       # real one — the same class of `needs:`/`if:`/skip interaction the
       # `checks` job's header already warns about.
+      #
+      # ARM legs (ADR-0022, issue #119): every release target's architecture
+      # is tested before it ships, on PRs too (arm64 runners are free for a
+      # public repository). The ARM Linux leg tests the musl target, because
+      # that is the only ARM Linux build released, and with it the musl-only
+      # allocator code (`cfg(target_env = "musl")`). x86_64 musl gets a leg
+      # of its own: its C and assembly (blake3's SSE/AVX `.S`, mimalloc) are
+      # compiled by musl-gcc only there, and a target must not be built for
+      # the first time by a release.
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-latest"},{"os":"windows-latest"},{"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-musl"},{"os":"ubuntu-latest","target":"x86_64-unknown-linux-musl"},{"os":"windows-11-arm"}]' || '[{"os":"ubuntu-latest"},{"os":"macos-latest"},{"os":"windows-latest"},{"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-musl"},{"os":"ubuntu-latest","target":"x86_64-unknown-linux-musl"},{"os":"windows-11-arm"}]') }}
     permissions:
       contents: read
     env:
@@ -387,6 +396,32 @@ jobs:
         # --no-self-update: the job must not replace rustup itself midway.
         run: rustup toolchain install --no-self-update
 
+      # An ARM runner must test ARM code, not an x64 toolchain running under
+      # emulation, which would pass while proving nothing about the arm64
+      # build.
+      - name: Check the toolchain is native to the runner
+        if: runner.arch == 'ARM64'
+        run: |
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "host toolchain: $host"
+          case "$host" in
+          aarch64-*) ;;
+          *) echo "::error::ARM64 runner, but the toolchain host is $host"; exit 1 ;;
+          esac
+
+      - name: Install the musl target and C toolchain
+        if: endsWith(matrix.target, '-musl')
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rustup target add "$TARGET"
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends musl-tools
+          # Every cargo command below then builds, lints and runs the tests
+          # for the musl target, natively on this runner's CPU.
+          echo "CARGO_BUILD_TARGET=$TARGET" >> "$GITHUB_ENV"
+
       # TASK-0330 (CI-minutes optimization). Against the measurement tabulated
       # above, macOS is the most expensive job in the repository and yet the
       # *least* worth caching: it already finishes inside the one-minute
@@ -397,9 +432,8 @@ jobs:
       # headroom above the floor. This exclusion is now doubly moot on PRs,
       # where TASK-0331(a) removed the macOS leg outright, but it still governs
       # the `push: main` runs where it does execute. Revisit it if the macOS
-      # leg's own build time grows past ~60s. A single `runner.os`-keyed cache
-      # is unambiguous here: this matrix builds exactly one architecture per
-      # OS.
+      # leg's own build time grows past ~60s. Keyed by OS, architecture and
+      # target, since the matrix builds two architectures per OS (ADR-0022).
       - name: Cache cargo registry and build artifacts
         if: runner.os != 'macOS'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -417,9 +451,9 @@ jobs:
           # A toolchain bump or any dependency change invalidates the entry;
           # the restore-key prefix still gives a warm start from the previous
           # dependency set, which cargo reconciles per crate.
-          key: ${{ runner.os }}-cargo-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target || 'host' }}-cargo-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target || 'host' }}-cargo-
 
       - name: cargo fmt --check
         run: cargo fmt --check

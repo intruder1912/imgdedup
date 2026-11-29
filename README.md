@@ -66,8 +66,9 @@ the full safety model, what a skipped file looks like, and recovery guidance.
 ## Installing
 
 Every [GitHub Release](https://github.com/intruder1912/imgdedup/releases)
-carries prebuilt binaries for Linux, macOS (Apple Silicon and Intel), and
-Windows — download the archive for your platform, verify its checksum, and
+carries prebuilt binaries for Linux (x86_64 and ARM64), macOS (Apple Silicon
+and Intel), and Windows (x64 and ARM64) — download the archive for your
+platform, verify its checksum, and
 extract it. Alternatively, build from source (Rust + clap, chosen in
 [ADR-0007](docs/adr/0007-technology-stack-rust-clap.md)):
 

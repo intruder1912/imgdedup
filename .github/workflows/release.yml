@@ -477,7 +477,7 @@ jobs:
         shell: bash
     strategy:
       # One leg's failure (a runner hiccup, a transient upload error) must not
-      # cancel binaries that were building fine for the other three platforms.
+      # cancel binaries that were building fine for the other platforms.
       fail-fast: false
       matrix:
         include:
@@ -493,6 +493,19 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: zip
+          # Added by ADR-0022 (issue #119). Still native builds: the two musl
+          # legs run on a Linux runner of their own architecture and link
+          # musl statically instead of glibc; Windows on ARM builds on an ARM
+          # runner. The arm64 runners are free for public repositories.
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            archive: tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            archive: tar.gz
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            archive: zip
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -507,6 +520,19 @@ jobs:
         # reports since rustup 1.28; the first cargo call would install it.)
         # --no-self-update: the job must not replace rustup itself midway.
         run: rustup toolchain install --no-self-update
+
+      - name: Install the musl target and C toolchain
+        # The musl standard library for the pinned toolchain, and musl-gcc for
+        # the C code blake3 and mimalloc compile (ADR-0022). Ubuntu's own
+        # archive, over the runner's apt configuration.
+        if: endsWith(matrix.target, '-musl')
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rustup target add "$TARGET"
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends musl-tools
 
       # Deliberately NOT cargo-cached, unlike ci.yml's `rust` job (TASK-0330).
       # Measured 2026-08-01..04 (per-job durations from the Actions API, billed
@@ -600,6 +626,9 @@ jobs:
         aarch64-apple-darwin.tar.gz
         x86_64-apple-darwin.tar.gz
         x86_64-pc-windows-msvc.zip
+        x86_64-unknown-linux-musl.tar.gz
+        aarch64-unknown-linux-musl.tar.gz
+        aarch64-pc-windows-msvc.zip
     steps:
       - name: Verify the draft's assets
         run: |

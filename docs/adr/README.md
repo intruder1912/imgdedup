@@ -41,6 +41,7 @@ the options considered, the decision, and its consequences. They use a
 | [0019](0019-report-paging.md) | Report paging — starting, positioning and waiting for the pager | rejected (2026-11-14; never implemented) |
 | [0020](0020-relicense-mit-or-apache-2.0.md) | Relicense to MIT OR Apache-2.0 | accepted |
 | [0021](0021-issue-based-planning-for-a-public-repository.md) | Issue-based planning for a public repository | accepted |
+| [0022](0022-musl-and-arm-release-targets.md) | musl and ARM release targets | accepted |
 
 > The technology-stack and core design ADRs for PRD-0001 (0007–0010) have
 > landed; ADR-0015 closes the release-mechanism question ADR-0004 left open.

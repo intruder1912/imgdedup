@@ -21,6 +21,11 @@ mod streams;
 #[cfg(test)]
 mod trace_test_support;
 
+// musl builds only: see the `mimalloc` dependency in Cargo.toml (ADR-0022).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let args = cli::Cli::parse();
     let code = run(args);
