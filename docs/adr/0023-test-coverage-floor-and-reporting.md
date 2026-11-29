@@ -22,9 +22,10 @@ to provoke "File too large" write errors. The limit also truncates the
 instrumented binary's own `.profraw` profile, and a single corrupt profile makes
 `llvm-profdata merge` fail for the whole run, so no report was produced.
 
-Measured on 2026-11-29 (macOS, those three tests excluded, test-only
-`trace_test_support.rs` excluded): **97.1% of lines, 97.5% of regions, 93.8% of
-functions**. The lowest file, `streams.rs`, was at 94.9% of lines.
+Measured on 2026-11-29 by this ADR's own CI job on Linux (`ubuntu-latest`;
+those three tests and the test-only `trace_test_support.rs` excluded): **97.15%
+of lines, 97.58% of regions, 93.87% of functions**. The lowest file, `apply.rs`,
+was at 92.89% of lines. macOS measured almost the same (97.07% of lines).
 
 ## Decision drivers
 
@@ -105,7 +106,8 @@ code.**
   as a Dependabot secret, so Dependabot's PRs upload too). Until then the
   upload step fails without failing the job, and the badge shows "unknown".
   Coverage data goes to Codecov, a third party; the code is public.
-- About 1–2 minutes of extra CI per code PR, free on a public repository.
+- One extra CI job per code PR, 45 s measured (an uncached, instrumented
+  build), free on a public repository.
 
 ## Pros and cons of the options
 
