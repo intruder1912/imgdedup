@@ -1,7 +1,8 @@
 //! Windows backend for [`super`]: relative `NtCreateFile` and delete by handle
-//! (ADR-0024). The only module in imgdedup allowed `unsafe`: four FFI calls,
-//! each with its SAFETY reasoning, modelled on std's own CVE-2022-21658
-//! `remove_dir_all` code.
+//! (ADR-0024). The only module in imgdedup allowed `unsafe`: three FFI calls
+//! (`NtCreateFile`, `SetFileInformationByHandle`, `RtlNtStatusToDosError`)
+//! plus taking ownership of the returned handle, each with its SAFETY
+//! reasoning, modelled on std's own CVE-2022-21658 `remove_dir_all` code.
 #![allow(unsafe_code)]
 
 use std::ffi::{OsStr, c_void};
@@ -114,20 +115,18 @@ pub(crate) fn open_file(parent: &Dir, name: &OsStr, role: Role) -> Result<File, 
     if !meta.is_file() {
         return Err(WalkError::NotRegular);
     }
-    // A non-surrogate reparse point (e.g. a OneDrive placeholder) is opened
-    // again without FILE_OPEN_REPARSE_POINT, so reads reach its data; it must
-    // be the same file as the first handle.
+    // A non-surrogate reparse point (a OneDrive placeholder, a WOF-compressed
+    // or deduplicated file) is opened again without FILE_OPEN_REPARSE_POINT,
+    // so reads reach its data. The first handle is closed before that: its
+    // read-only sharing would refuse the second open's DELETE access. The
+    // file's identity (volume serial number and file index) is taken first and
+    // must match the reopened file, so a swap between the two opens is caught.
     if is_reparse_point(&meta) {
-        let data = nt_open(parent, name, access, share | FILE_SHARE_DELETE, options)
+        let first = identity(&file)?;
+        drop(file);
+        let data = nt_open(parent, name, access, share, options)
             .map_err(|status| walk_error(status, WalkError::NotRegular))?;
-        let same = match (
-            same_file::Handle::from_file(file.try_clone().map_err(WalkError::Io)?),
-            same_file::Handle::from_file(data.try_clone().map_err(WalkError::Io)?),
-        ) {
-            (Ok(a), Ok(b)) => a == b,
-            (Err(e), _) | (_, Err(e)) => return Err(WalkError::Io(e)),
-        };
-        if !same {
+        if identity(&data)? != first {
             return Err(WalkError::Displaced);
         }
         return Ok(data);
@@ -168,6 +167,11 @@ pub(crate) fn remove(_parent: &Dir, _name: &OsStr, file: File) -> Result<(), Rem
     }
     drop(file);
     Ok(())
+}
+
+fn identity(file: &File) -> Result<(u64, u64), WalkError> {
+    let info = winapi_util::file::information(file).map_err(WalkError::Io)?;
+    Ok((info.volume_serial_number(), info.file_index()))
 }
 
 fn is_link(file: &File) -> Result<bool, WalkError> {
@@ -236,12 +240,22 @@ fn nt_open(
         Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
         RootDirectory: parent.as_raw_handle() as HANDLE,
         ObjectName: &unicode,
-        Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+        // OBJ_DONT_REPARSE only together with FILE_OPEN_REPARSE_POINT, as
+        // std does: on an open that is meant to follow a link (the walk under
+        // --follow-symlinks, the reparse reopen above) it would turn every
+        // reparse into a failure.
+        Attributes: if options & FILE_OPEN_REPARSE_POINT != 0 {
+            OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE
+        } else {
+            OBJ_CASE_INSENSITIVE
+        },
         SecurityDescriptor: ptr::null(),
         SecurityQualityOfService: ptr::null(),
     };
     let mut status = call_nt_create(&attributes, access, share, options);
-    if let Err(STATUS_INVALID_PARAMETER) = status {
+    if matches!(status, Err(STATUS_INVALID_PARAMETER))
+        && attributes.Attributes & OBJ_DONT_REPARSE != 0
+    {
         // OBJ_DONT_REPARSE is not supported before Windows 10 1709.
         attributes.Attributes = OBJ_CASE_INSENSITIVE;
         status = call_nt_create(&attributes, access, share, options);
@@ -366,6 +380,60 @@ mod tests {
             pin(&roots, &f, Role::Candidate),
             Err(WalkError::InUse(_))
         ));
+    }
+
+    #[test]
+    fn a_junction_on_the_way_is_followed_under_follow_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("x.jpg"), b"x").unwrap();
+        let root = dir.path().join("root");
+        fs::create_dir(&root).unwrap();
+        assert!(
+            Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(root.join("j"))
+                .arg(&real)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let roots = RootHandles::capture(std::slice::from_ref(&root), true);
+        pin(&roots, &root.join("j").join("x.jpg"), Role::Candidate)
+            .expect("followed under --follow-symlinks")
+            .remove()
+            .unwrap();
+        assert!(!real.join("x.jpg").exists());
+    }
+
+    #[test]
+    fn a_non_surrogate_reparse_point_candidate_is_removed() {
+        // A WOF-compressed file is a reparse point that is not a link (like a
+        // OneDrive placeholder): it must be accepted, read and removed.
+        use std::os::windows::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("x.jpg");
+        fs::write(&f, vec![b'a'; 1 << 20]).unwrap();
+        let ok = Command::new("compact")
+            .args(["/c", "/exe:xpress4k"])
+            .arg(&f)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "compact /exe");
+        assert_ne!(
+            fs::metadata(&f).unwrap().file_attributes() & 0x400,
+            0,
+            "the file must really be a reparse point, or this test proves nothing"
+        );
+        let roots = RootHandles::capture(&[dir.path().to_path_buf()], false);
+        let mut p = pin(&roots, &f, Role::Candidate).expect("accepted");
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(p.file_mut(), &mut buf).unwrap();
+        assert_eq!(buf.len(), 1 << 20, "reads reach the data");
+        p.remove().unwrap();
+        assert!(!f.exists());
     }
 
     #[test]

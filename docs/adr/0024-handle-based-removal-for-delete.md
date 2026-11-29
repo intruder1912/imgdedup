@@ -110,8 +110,10 @@ because the OS trash takes only a path.
    - macOS: `O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC`. A directory with
      execute permission only is then `Unverifiable`, a rare regression,
      documented.
-   - Windows: relative `NtCreateFile` with `FILE_OPEN_REPARSE_POINT`, plus
-     `OBJ_DONT_REPARSE` and `OBJ_CASE_INSENSITIVE`. A component is refused only
+   - Windows: relative `NtCreateFile` with `FILE_OPEN_REPARSE_POINT` and
+     `OBJ_CASE_INSENSITIVE`, plus `OBJ_DONT_REPARSE` only together with
+     `FILE_OPEN_REPARSE_POINT` (as std does; on an open meant to follow a
+     link it would turn every reparse into a failure). A component is refused only
      if it is a **name-surrogate** reparse point (junction or symbolic link; std's
      `file_type().is_symlink()`). Other reparse points, such as OneDrive/Cloud
      Files placeholders and deduplicated files, are accepted, as check 5 and
@@ -131,9 +133,13 @@ because the OS trash takes only a path.
      SYNCHRONIZE` with `FILE_NON_DIRECTORY_FILE|FILE_SYNCHRONOUS_IO_NONALERT`,
      **shared for read only**. Nobody can then write, rename or delete it
      between the comparison and the removal.
-   - A non-surrogate final file that cannot be read through a
-     `FILE_OPEN_REPARSE_POINT` handle is opened again relative to the same
-     parent without the flag, and must have the same file ID.
+   - A non-surrogate reparse point in the final position (a OneDrive
+     placeholder, a WOF-compressed or deduplicated file) is always opened
+     again relative to the same parent without the flag, so reads reach its
+     data. The first handle's identity (volume serial number and file index,
+     via `winapi-util`, already shipped) is taken and the handle closed first,
+     since its read-only sharing would refuse the second open's `DELETE`; the
+     reopened file must have the same identity.
 
    The keeper is opened the same way, read-only. On Windows it is held, without
 sharing write, until the candidate's removal is done, so its content cannot

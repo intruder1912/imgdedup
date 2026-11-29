@@ -387,9 +387,9 @@ fn run(args: cli::Cli) -> i32 {
             (
                 apply::ActionMode::Delete,
                 Box::new(apply::DeleteRemover::new(
-                    delete_roots.take().unwrap_or_else(|| {
-                        pinned::RootHandles::capture(&args.paths, args.follow_symlinks)
-                    }),
+                    delete_roots
+                        .take()
+                        .expect("captured before enumeration for --apply --delete"),
                 )),
             )
         } else {

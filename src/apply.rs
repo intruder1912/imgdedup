@@ -1675,6 +1675,62 @@ mod tests {
     }
 
     #[test]
+    fn handle_path_errors_map_to_todays_reasons_per_role() {
+        use crate::pinned::{RemoveError, WalkError};
+        let io = || io::Error::other("x");
+        let c = |e| walk_skip(Role::Candidate, e);
+        let k = |e| walk_skip(Role::Keeper, e);
+        assert_eq!(c(WalkError::Missing), SkipReason::Vanished);
+        assert_eq!(c(WalkError::Displaced), SkipReason::PathChanged);
+        assert_eq!(c(WalkError::FinalIsLink), SkipReason::IsASymlink);
+        assert_eq!(c(WalkError::NotRegular), SkipReason::NotARegularFile);
+        assert!(
+            matches!(c(WalkError::InUse(io())), SkipReason::RemovalFailed(m) if m.contains("in use"))
+        );
+        assert!(matches!(
+            c(WalkError::Io(io())),
+            SkipReason::Unverifiable(_)
+        ));
+        assert_eq!(k(WalkError::Missing), SkipReason::KeeperUnusable);
+        assert_eq!(k(WalkError::Displaced), SkipReason::KeeperPathChanged);
+        assert_eq!(k(WalkError::FinalIsLink), SkipReason::KeeperIsASymlink);
+        assert_eq!(k(WalkError::NotRegular), SkipReason::KeeperUnusable);
+        assert_eq!(k(WalkError::InUse(io())), SkipReason::KeeperUnusable);
+        assert_eq!(k(WalkError::Io(io())), SkipReason::KeeperUnusable);
+        assert_eq!(remove_skip(RemoveError::Missing), SkipReason::Vanished);
+        assert_eq!(
+            remove_skip(RemoveError::Replaced),
+            SkipReason::ReplacedAfterVerification
+        );
+        assert!(matches!(
+            remove_skip(RemoveError::Io(io())),
+            SkipReason::RemovalFailed(_)
+        ));
+    }
+
+    #[test]
+    fn delete_reports_a_hard_linked_candidate_as_the_keeper_itself() {
+        // Cross-platform: on Windows this pins the keeper's share mode, which
+        // must let the candidate's DELETE open through so the pair is
+        // recognised as one file (ADR-0024, step 3).
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = write(&dir, "keep.jpg", b"DUPE");
+        let dup = write(&dir, "dup.jpg", b"DUPE");
+        let g = group(&keeper, &[&dup]);
+        fs::remove_file(&dup).unwrap();
+        fs::hard_link(&keeper, &dup).unwrap();
+        let out = apply(
+            &guard(&dir),
+            &[g],
+            ActionMode::Delete,
+            &deleter(dir.path()),
+            &mut |_| {},
+        );
+        assert_eq!(out.skipped[0].reason, SkipReason::SameFileAsKeeper);
+        assert!(keeper.exists() && dup.exists());
+    }
+
+    #[test]
     fn delete_remover_never_removes_by_path() {
         let dir = tempfile::tempdir().unwrap();
         let f = write(&dir, "x.jpg", b"x");

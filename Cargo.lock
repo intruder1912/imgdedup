@@ -399,6 +399,7 @@ dependencies = [
  "tracing-subscriber",
  "trash",
  "walkdir",
+ "winapi-util",
  "windows-sys",
 ]
 

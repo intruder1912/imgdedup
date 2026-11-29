@@ -143,8 +143,13 @@ which that flag trusts). What remains depends on how files are removed:
   while it runs.
 - **`--apply --delete`:** the file is not removed by path. `imgdedup` keeps
   the folders it scans open, re-checks each file through the handle it opened
-  it with, and removes it through that same folder handle. On Windows the file
-  removed is exactly the file that was checked. On Linux and macOS a name
+  it with, and removes it through that handle (Windows) or through the handle
+  of the folder it is in (Linux, macOS). On Windows the file removed is
+  exactly the file that was checked, and it cannot be changed, renamed or
+  deleted by anyone else in between; a file another program has open for
+  writing is therefore reported as in use and left alone. On macOS, a folder
+  you may enter but not list (execute permission only) cannot be walked this
+  way; files below it are reported as `could not be re-verified`. On Linux and macOS a name
   replaced in that folder after the check is detected and left alone
   (`replaced by a different file after it was verified`); at worst, someone
   who can already delete files in that folder can make the report name a
@@ -183,7 +188,7 @@ The reasons you may see:
 | `a directory on the kept file's path changed since the scan (moved, or replaced by a link)` | The same, for the file being kept: it is no longer the copy the scan chose, so the candidate is not removed. |
 | `replaced by a different file after it was verified` | `--delete` on Linux or macOS: the file was checked, and then its name came to refer to a different file before it could be removed. Nothing is removed. |
 | `could not be re-verified: <detail>` | The safety check itself could not complete (an I/O error while re-checking, or a path the system could not resolve — some virtual or RAM-disk drives on Windows refuse to). Fails closed: no removal. |
-| `removal failed: <detail>` | The check passed, but the actual trash/delete call failed (see [when trash is not available](#when-trash-is-not-available) below). |
+| `removal failed: <detail>` | The check passed, but the actual trash/delete call failed (see [when trash is not available](#when-trash-is-not-available) below). With `--delete` on Windows this includes `in use by another program`, when another program has the file open in a way that does not allow it to be deleted. |
 
 ## Idempotence: re-running is a no-op
 
