@@ -5,7 +5,7 @@
   "description": "Node meta-tooling for imgdedup releases (semantic-release). Not the product stack — see docs/adr/0007-technology-stack-rust-clap.md.",
   "license": "MIT OR Apache-2.0",
   "engines": {
-    "node": ">=22.14.0"
+    "node": ">=26.13"
   },
   "scripts": {
     "release": "semantic-release"

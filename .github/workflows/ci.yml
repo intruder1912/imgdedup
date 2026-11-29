@@ -139,11 +139,35 @@ jobs:
               - 'src/**'
               - 'tests/**'
               - '.github/workflows/ci.yml'
+            release-tooling:
+              - 'package.json'
+              - 'package-lock.json'
+              - '.node-version'
+              - '.releaserc.json'
+              - '.github/workflows/release.yml'
+              - '.github/workflows/ci.yml'
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: ${{ !cancelled() }}
         with:
-          node-version: "22"
+          # The same file release.yml reads, so the check below runs the
+          # release tooling on exactly the Node a release would use.
+          node-version-file: .node-version
+
+      # The release tooling is exercised by nothing else before a release:
+      # semantic-release 26 (#136) needed a newer Node than release.yml ran,
+      # every check passed, and the next release failed at its first line
+      # (issue #147). Install exactly what the lockfile pins, refusing any
+      # package whose `engines` excludes this Node, and start semantic-release,
+      # whose own Node check runs before `--version` is handled. Needs no
+      # token and publishes nothing. Only when the tooling or its Node changes.
+      - name: Check the release tooling runs on the release Node
+        if: ${{ !cancelled() && steps.filter.outputs.release-tooling == 'true' }}
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --engine-strict
+          npx --no-install semantic-release --version
+
       - name: Lint Markdown
         if: ${{ !cancelled() }}
         run: npx -y markdownlint-cli2@0.23.1 "**/*.md"

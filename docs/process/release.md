@@ -151,6 +151,25 @@ GITHUB_TOKEN=$(gh auth token) npx semantic-release --dry-run --no-ci
 A dry run creates and pushes nothing; it prints the version it *would* release
 and the notes it *would* write.
 
+### Node version of the release tooling
+
+semantic-release and its plugins run on the Node version in
+[`.node-version`](../../.node-version), the one file every `setup-node` step
+in the workflows reads. `package.json`'s `engines` states the same floor. When
+a release-tooling change touches `package.json`, `package-lock.json`,
+`.node-version`, `.releaserc.json` or `release.yml`, CI's `checks` job installs
+the locked tooling with `npm ci --engine-strict` on that Node and starts
+semantic-release, so a bump that needs a newer Node fails its own PR. It used
+to fail the next release instead (issue #147).
+
+When a Dependabot bump of the tooling fails there, raise Node in a separate
+`chore` PR first: `.node-version` (major.minor, e.g. `26.13`, so runners still
+supply patch releases) and `engines` in `package.json`, plus the root copy of
+`engines` in `package-lock.json` (`npm install --package-lock-only`; npm does
+not flag that copy when it is stale). Merge it, then comment
+`@dependabot rebase` on the bump. Pushing to Dependabot's own branch instead
+stops it from rebasing that PR.
+
 ### Known advisories in the release tooling
 
 `npm audit` reports two moderate DoS advisories, `glob`

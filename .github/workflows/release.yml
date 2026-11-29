@@ -372,14 +372,22 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: env.BACKFILL_TAG == '' && steps.bootstrap.outputs.ready == 'true'
         with:
-          node-version: "22"
+          # The one Node version for all of the repository's Node tooling
+          # (issue #147). semantic-release declares its supported range in its
+          # own `engines`; ci.yml's `checks` job installs the locked tooling
+          # with `--engine-strict` on this same version whenever the tooling
+          # changes, so a bump that needs a newer Node fails its own PR.
+          node-version-file: .node-version
 
       - name: Install pinned release tooling
         if: env.BACKFILL_TAG == '' && steps.bootstrap.outputs.ready == 'true'
         # `npm ci` installs exactly what package-lock.json pins (this is the most
         # privileged job in the repo, so its dependency tree is locked rather
         # than re-resolved per run); --ignore-scripts blocks install scripts.
-        run: npm ci --ignore-scripts
+        # --engine-strict: install exactly what ci.yml's `checks` job checked
+        # (issue #147), failing here with EBADENGINE rather than relying on
+        # each package to check its own Node at run time.
+        run: npm ci --ignore-scripts --engine-strict
 
       - name: Snapshot existing release tags
         if: env.BACKFILL_TAG == '' && steps.bootstrap.outputs.ready == 'true'

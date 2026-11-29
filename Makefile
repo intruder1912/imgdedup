@@ -72,7 +72,7 @@ lint: ## Run clippy with warnings-as-errors
 # ── Release (see docs/process/release.md, ADR-0015) ───────────────────────────
 
 release-dry-run: ## Preview the next release without publishing (needs gh auth + npm)
-	npm ci --ignore-scripts
+	npm ci --ignore-scripts --engine-strict
 	GITHUB_TOKEN=$$(gh auth token) npx --no-install semantic-release --dry-run --no-ci
 
 release-preflight: ## Rehearse the assets job's build/package steps locally (needs podman; see docs/process/release.md)
