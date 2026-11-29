@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local pre-flight rehearsal of release.yml's `assets` job (TASK-0334).
 #
-# Builds two of the four release legs on this machine, using the exact same
+# Builds two of the seven release legs on this machine, using the exact same
 # scripts/build-release-artifact.sh the real release job calls:
 #   - a glibc Linux container via rootless podman
 #     (scripts/release-preflight/Containerfile mirrors the ubuntu-24.04
@@ -17,7 +17,7 @@
 # architecture actually is: on an x86_64 host (or an x86_64 CI runner) that IS
 # release.yml's x86_64-unknown-linux-gnu leg, byte-for-byte; on an Apple
 # Silicon host it is aarch64-unknown-linux-gnu instead — not one of today's
-# four shipped release targets, but a real, reliable native-container rehearsal
+# seven shipped release targets, but a real, reliable native-container rehearsal
 # of the exact same stamp/build/verify/package mechanics. The script reports
 # which target it actually built and says plainly when it isn't the CI leg.
 #
