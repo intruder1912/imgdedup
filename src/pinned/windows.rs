@@ -174,6 +174,11 @@ fn identity(file: &File) -> Result<(u64, u64), WalkError> {
     Ok((info.volume_serial_number(), info.file_index()))
 }
 
+/// Windows has no per-process open-file limit that handles here could reach.
+pub(crate) fn raise_open_file_limit() -> Option<u64> {
+    None
+}
+
 fn is_link(file: &File) -> Result<bool, WalkError> {
     Ok(file
         .metadata()
