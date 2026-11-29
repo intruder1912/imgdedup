@@ -187,9 +187,16 @@ all is `Unverifiable`, not "changed".
 **The residual window, revised.** Changes made at any point before the last
 check, deliberate or not, are now caught. What remains is the gap between that
 last check (check 5's second run) and the by-path removal: a few system calls,
-still not zero. Closing it for `--delete` on Unix (`openat`/`unlinkat` down from
-the root with `O_NOFOLLOW`) is possible; for the trash it is not, since the OS
-trash takes only a path.
+still not zero. Closing it for `--delete` on Unix (`openat`/`unlinkat` down from the root
+with `O_NOFOLLOW`) is possible; for the trash it is not, since the OS trash
+takes only a path.
+
+**Update (2026-11-29, ADR-0024, issue #171):** `--delete` now removes through
+directory handles opened on the scan roots before enumeration. On Windows the
+file removed is exactly the file verified; on Unix it is unlinked inside the
+held parent directory after an identity check, so the gap above is confined to
+a same-name swap inside that directory, by someone who could already remove
+that entry. Trash mode keeps the gap described here.
 
 ### Hard-link / file-identity detection (FR-17, AC-18)
 

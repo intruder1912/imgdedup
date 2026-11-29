@@ -50,7 +50,9 @@ the human owner.
 
 **Chosen: option 1** — use the maintained Rust **`trash`** crate for the
 recoverable `--apply` path, and **direct `std::fs::remove_file`** for the opt-in
-permanent `--delete` path.
+permanent `--delete` path. *(The `--delete` half is partially superseded by
+[ADR-0024](0024-handle-based-removal-for-delete.md) (2026-11-29): it still
+removes permanently, but through directory handles instead of by path.)*
 
 - **`--apply` → `trash`:** the crate implements each platform's native recycle
   mechanism behind one API, so a single code path satisfies FR-10 on all three OSes
