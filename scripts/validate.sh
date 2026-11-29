@@ -87,13 +87,7 @@ cargo deny check
 
 # The same check as CI's `security` job (issue #178): a dependency change that
 # adds a shipped crate must also update THIRD-PARTY-LICENSES.txt (`make notices`).
-if ! command -v cargo-about >/dev/null 2>&1; then
-  echo "error: cargo-about is required for the license-notices check." >&2
-  echo "       Install: brew install cargo-about  (or: cargo install cargo-about --locked)" >&2
-  echo "       CI pins the version in .github/workflows/security.yml; use that one." >&2
-  exit 1
-fi
-
+# notices.sh itself explains how to install cargo-about if it is missing.
 echo "==> license notices check"
 scripts/notices.sh --check
 

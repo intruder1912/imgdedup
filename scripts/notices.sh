@@ -31,7 +31,9 @@ notices="THIRD-PARTY-LICENSES.txt"
 template="scripts/notices/third-party-licenses.hbs"
 
 if ! command -v cargo-about >/dev/null; then
-  echo "error: cargo-about is not installed (brew install cargo-about / cargo install cargo-about)" >&2
+    echo "error: cargo-about is required for the license-notices check." >&2
+  echo "       Install: brew install cargo-about  (or: cargo install cargo-about --locked)" >&2
+  echo "       CI pins the version in .github/workflows/security.yml; use that one." >&2
   exit 1
 fi
 
