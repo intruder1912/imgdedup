@@ -41,6 +41,23 @@ mimalloc = "0.1.52"
 # to the macOS ones.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# Handle-based removal for --delete (ADR-0024): openat/fstatat/unlinkat as safe
+# calls, so imgdedup itself needs no `unsafe` on Unix.
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
+
+# Handle-based removal for --delete on Windows (ADR-0024): relative NtCreateFile
+# and delete by handle. The same 0.61 already ships via clap and same-file; these
+# features add bindings, not crates. The calls live in src/pinned/windows.rs, the
+# only module allowed `unsafe`.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Wdk_Foundation",
+  "Wdk_Storage_FileSystem",
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+] }
 
 [dev-dependencies]
 assert_cmd = "2"

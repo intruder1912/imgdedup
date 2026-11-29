@@ -135,9 +135,12 @@ because the OS trash takes only a path.
      `FILE_OPEN_REPARSE_POINT` handle is opened again relative to the same
      parent without the flag, and must have the same file ID.
 
-   The keeper is opened the same way, read-only. On Windows it is held,
-   without sharing write or delete, until the candidate's removal is done, so
-   the keeper is intact at the moment of removal too.
+   The keeper is opened the same way, read-only. On Windows it is held, without
+sharing write, until the candidate's removal is done, so its content cannot
+change before the removal. It does share delete, so that a hard link to it
+opened as the candidate (which needs `DELETE` access) is still reported as
+the same file rather than as a sharing violation. (Implementation detail,
+2026-11-29.)
 4. **Re-validate through these handles.** Checks 3 and 4 (byte-for-byte equal,
    not the same file) run on the handles from step 3, through a shared
    `verify_open_pair`. Check 5's first run stays as an early refusal with its

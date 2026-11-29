@@ -132,12 +132,24 @@ handled: the file is skipped and reported rather than removed.
 It is not a guarantee against something deliberately racing the tool. The
 checks above catch a tree that was changed at any point before the last check,
 including on purpose (except links inside the tree under `--follow-symlinks`,
-which that flag trusts). But the removal itself has to name the
-file by path, because that is the only thing the operating system's trash
-accepts. In the moment between the last check and that call, a path can in
-principle be re-pointed at something else. The window is a brief gap rather than the whole comparison, but it exists, and
-the tool does not claim to be safe against a deliberate race. Don't run
-`--apply` on a tree that someone else can change while it runs.
+which that flag trusts). What remains depends on how files are removed:
+
+- **`--apply` (trash):** the removal has to name the file by path, because
+  that is the only thing the operating system's trash accepts. In the moment
+  between the last check and that call, a path can in principle be re-pointed
+  at something else. The window is a brief gap rather than the whole
+  comparison, but it exists, and the tool does not claim to be safe against a
+  deliberate race. Don't run `--apply` on a tree that someone else can change
+  while it runs.
+- **`--apply --delete`:** the file is not removed by path. `imgdedup` keeps
+  the folders it scans open, re-checks each file through the handle it opened
+  it with, and removes it through that same folder handle. On Windows the file
+  removed is exactly the file that was checked. On Linux and macOS a name
+  replaced in that folder after the check is detected and left alone
+  (`replaced by a different file after it was verified`); at worst, someone
+  who can already delete files in that folder can make the report name a
+  different file there than the one removed. Under `--follow-symlinks`, links
+  inside the tree are followed here too.
 
 ### What a skip looks like
 
@@ -169,6 +181,7 @@ The reasons you may see:
 | `now hard-linked to the file being kept` | The file became a hard link to its keeper since the scan. It and the keeper are the same physical file now, so removing it would remove the keeper too. |
 | `a directory on its path changed since the scan (moved, or replaced by a link)` | A directory on the way to the file, or the scan root itself, now leads somewhere else than when it was scanned. Removing "this path" could remove a different file, so nothing is removed. |
 | `a directory on the kept file's path changed since the scan (moved, or replaced by a link)` | The same, for the file being kept: it is no longer the copy the scan chose, so the candidate is not removed. |
+| `replaced by a different file after it was verified` | `--delete` on Linux or macOS: the file was checked, and then its name came to refer to a different file before it could be removed. Nothing is removed. |
 | `could not be re-verified: <detail>` | The safety check itself could not complete (an I/O error while re-checking, or a path the system could not resolve — some virtual or RAM-disk drives on Windows refuse to). Fails closed: no removal. |
 | `removal failed: <detail>` | The check passed, but the actual trash/delete call failed (see [when trash is not available](#when-trash-is-not-available) below). |
 
