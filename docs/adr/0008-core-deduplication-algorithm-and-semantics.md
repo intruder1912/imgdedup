@@ -162,6 +162,35 @@ though it were. What re-validation buys is protection against the realistic
 threat — a tree that drifted during a long scan — not a guarantee against a
 deliberate adversary racing the process.
 
+#### Consequence note — a fifth check: the path itself (2026-11-29, issue #163)
+
+The four checks above all inspect the file *at the end of* a path; none of them
+asked whether the path still leads where the scan went. A directory on the way
+moved or replaced by a symbolic link (or junction) after the scan redirected a
+removal to a same-named file elsewhere, and check 3 could not catch it when the
+keeper's content matched the redirected file. Found in the 2026-11-29 security
+review; fixed by **check 5** (`apply::PathGuard`):
+
+**Check 5 —** before the byte comparison and again right before the removal,
+both the candidate and the keeper must still resolve to where they were
+scanned. Each scan root is resolved once, *before* enumeration; at apply time
+the root must resolve to the same real path, and — without `--follow-symlinks`
+— the path's parent directory must resolve to exactly that real root joined
+with the path's as-walked remainder (a scan that does not follow links never
+reaches a file through one, so a link below the root was put there after the
+scan). With `--follow-symlinks`, links inside the tree are trusted by the
+user's choice and only the root is checked: such a link could equally have
+been planted before the scan. Fails closed — a path that is displaced is
+skipped as `PathChanged`/`KeeperPathChanged`; one that cannot be resolved at
+all is `Unverifiable`, not "changed".
+
+**The residual window, revised.** Changes made at any point before the last
+check, deliberate or not, are now caught. What remains is the gap between that
+last check (check 5's second run) and the by-path removal: a few system calls,
+still not zero. Closing it for `--delete` on Unix (`openat`/`unlinkat` down from
+the root with `O_NOFOLLOW`) is possible; for the trash it is not, since the OS
+trash takes only a path.
+
 ### Hard-link / file-identity detection (FR-17, AC-18)
 
 Files that are hard links to the same underlying content share storage, so

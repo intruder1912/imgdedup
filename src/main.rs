@@ -241,6 +241,10 @@ fn run(args: cli::Cli) -> i32 {
         s
     };
 
+    // Resolve the scan roots before anything is walked, so `--apply` can prove
+    // each removal's path still leads where the scan went (issue #163).
+    let path_guard = apply::PathGuard::capture(&args.paths, args.follow_symlinks);
+
     // Stage 1 — Enumerate candidate files (ADR-0008, TASK-0302). Notifies
     // `sink` as each candidate is found (TASK-0317) so the Scanning phase
     // set above shows a live, growing count rather than a static
@@ -384,6 +388,7 @@ fn run(args: cli::Cli) -> i32 {
         // not a terminal line.
         let verb = mode.past_tense();
         let outcome = apply::apply(
+            &path_guard,
             &dedup.groups,
             mode,
             remover.as_ref(),
