@@ -38,6 +38,27 @@ repository as a plugin source and install it:
 /plugin install imgdedup
 ```
 
+Added this way, the plugin follows the repository's `main` branch: whenever
+you update the marketplace (`/plugin marketplace update imgdedup`, or
+automatically if you have turned on auto-update for it), you get whatever has
+been merged there since. If you would rather move only when you choose, pin it
+to a release tag instead — the plugin then stays exactly as it was in that
+release:
+
+```text
+/plugin marketplace add intruder1912/imgdedup#vX.Y.Z
+/plugin install imgdedup
+```
+
+Replace `vX.Y.Z` with the tag of the `imgdedup` release you have installed
+(`imgdedup --version` shows it — version `0.8.3` is tag `v0.8.3`; pick a tag
+listed under
+[Releases](https://github.com/intruder1912/imgdedup/releases)), so the plugin
+and the CLI match. To pin an install you already have, or to move to a later
+release, remove the marketplace first (`/plugin marketplace remove imgdedup` —
+this also uninstalls the plugin), then run both commands above again with the
+tag you want.
+
 ## Using it
 
 Ask Claude in plain language, or use the command directly:
