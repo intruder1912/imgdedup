@@ -78,7 +78,10 @@ Those two checks prove the file is the one published for that release. To
 check *where it came from* as well, verify its build provenance: a signed
 statement, made by this repository's release workflow during the run that
 produced the release, that binds the archive's checksum to that workflow and
-run. Releases after `v0.8.3` carry it.
+run. Releases from `v0.9.0` on carry it; earlier releases do not. The
+`--signer-workflow` flag accepts only this repository's release workflow on
+`main`, and `--deny-self-hosted-runners` rejects anything not built on
+GitHub's own runners.
 
 ```sh
 gh attestation verify "imgdedup-$version-$target.tar.gz" \
@@ -87,11 +90,13 @@ gh attestation verify "imgdedup-$version-$target.tar.gz" \
   --deny-self-hosted-runners
 ```
 
-A match prints the build and signer repository and workflow
-(`release.yml@refs/heads/main`). Add `--format json` to see the run and the
+In a terminal, a match prints the build and signer repository and workflow
+(`release.yml@refs/heads/main`); in a script or pipe it prints nothing on
+success, so check for exit code 0. Add `--format json` to see the run and the
 commit it is attributed to — the commit `main` was at when the release run
-started, which can be newer than the commit the release's tag points to; the
-tag is what was built. Like the checks above, this proves origin, not that the
+started, which can be newer than the commit the release's tag points to. That
+difference is expected and not a sign of tampering: the tag is what was
+built. Like the checks above, this proves origin, not that the
 code is free of bugs.
 
 The archive also contains `LICENSE-MIT`, `LICENSE-APACHE`,

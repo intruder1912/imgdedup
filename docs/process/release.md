@@ -37,11 +37,10 @@ is **immutable**. The mechanism is decided in
    attaches them all. The split keeps the write token out of the job that
    compiles every dependency and so runs their build scripts (issue #157).
 6. The `publish` job checks the draft has exactly the expected archives and
-   checksums, downloads them and verifies every checksum, and only then
+   checksums, downloads them, verifies every checksum and every archive's
+   build provenance (created by the `upload` job, issue #156), and only then
    publishes the release. It then confirms the release is immutable and
-   verifies GitHub's release attestation for every archive. Before publishing
-   it also checks every archive's build provenance, which the `upload` job
-   creates (issue #156).
+   verifies GitHub's release attestation for every archive.
 
 No release happens when only release-neutral commits (`docs`, `chore`, `ci`,
 `build`, `test`, `refactor`, `style`) are present since the last tag: the run
@@ -87,11 +86,16 @@ What it means in practice:
 - **Deleting a published release does not free its version.** The tag name can
   never be used again.
 - **Users can verify a download** against GitHub's release attestation, and
-  (releases after `v0.8.3`) its build provenance with `gh attestation verify`:
+  (releases from `v0.9.0` on) its build provenance with `gh attestation verify`:
 
   ```sh
-  gh release verify v<version>
-  gh release verify-asset v<version> imgdedup-v<version>-<target>.tar.gz
+  gh release verify v<version> -R intruder1912/imgdedup
+  gh release verify-asset v<version> imgdedup-v<version>-<target>.tar.gz \
+    -R intruder1912/imgdedup
+  gh attestation verify imgdedup-v<version>-<target>.tar.gz \
+    -R intruder1912/imgdedup \
+    --signer-workflow intruder1912/imgdedup/.github/workflows/release.yml@refs/heads/main \
+    --deny-self-hosted-runners
   ```
 
 Check that the setting is on (it needs admin access, so the workflow cannot
