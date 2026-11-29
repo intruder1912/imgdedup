@@ -114,8 +114,8 @@ before touching it:
   when they were scanned: no directory on the way — including the scan root you
   named — has been replaced by a symbolic link (or, on Windows, a junction), or
   otherwise made to lead somewhere else, since the scan.
-  Without this, a swapped directory could send the removal to a file with the
-  same name and content somewhere outside the tree you scanned. With
+  Without this check, a removal could land on a different file than the one
+  the scan showed you. With
   `--follow-symlinks`, links *inside* the tree are trusted, because you asked to
   follow them; the scan root is still checked.
 
@@ -131,14 +131,13 @@ handled: the file is skipped and reported rather than removed.
 
 It is not a guarantee against something deliberately racing the tool. The
 checks above catch a tree that was changed at any point before the last check,
-including on purpose — except links inside the tree under `--follow-symlinks`,
-which that flag trusts — but the removal itself has to name the
+including on purpose (except links inside the tree under `--follow-symlinks`,
+which that flag trusts). But the removal itself has to name the
 file by path, because that is the only thing the operating system's trash
 accepts. In the moment between the last check and that call, a path can in
-principle be re-pointed at something else. The window is a brief gap rather
-than the whole comparison, and nothing in it can cost you the file being
-kept — its path is never handed to the removal step at all — but it is honest to
-say it exists rather than to claim concurrency safety the tool cannot offer.
+principle be re-pointed at something else. The window is a brief gap rather than the whole comparison, but it exists, and
+the tool does not claim to be safe against a deliberate race. Don't run
+`--apply` on a tree that someone else can change while it runs.
 
 ### What a skip looks like
 
