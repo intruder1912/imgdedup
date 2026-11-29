@@ -53,6 +53,27 @@ gh release download --repo intruder1912/imgdedup \
   --pattern 'imgdedup-*-x86_64-unknown-linux-gnu.tar.gz*'
 ```
 
+For a stronger, optional check, `gh` can also verify the download against
+GitHub's release attestation. The `.sha256` file only shows that the archive
+matches the checksum published next to it, and anyone able to replace one
+could replace the other. `gh release verify` confirms the release is
+immutable (its tag and files locked since publication), and
+`gh release verify-asset` confirms your file is the one GitHub recorded for
+that release in a signed attestation. Releases from `v0.8.0` on carry an
+attestation; `v0.7.0` predates this and does not.
+
+```sh
+# $version and $target as set in the curl example above (set them first if
+# you used gh release download). On Windows the archive ends in .zip.
+gh release verify "$version" -R intruder1912/imgdedup
+# Tag first, then the local file.
+gh release verify-asset "$version" "imgdedup-$version-$target.tar.gz" \
+  -R intruder1912/imgdedup
+```
+
+A match prints `Verification succeeded!`. How the release side works is in
+[Release immutability](../process/release.md#release-immutability).
+
 The archive also contains `LICENSE-MIT`, `LICENSE-APACHE`,
 `THIRD-PARTY-LICENSES.txt` (the licenses of the libraries built into the
 binary; in releases after `v0.7.0`, while `v0.7.0` has it as a separate file
