@@ -88,6 +88,33 @@ pub(crate) fn remove(parent: &Dir, name: &OsStr, file: File) -> Result<(), Remov
     Ok(())
 }
 
+pub(crate) fn raise_open_file_limit() -> Option<u64> {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let limit = getrlimit(Resource::Nofile);
+    // `None` is "unlimited". macOS refuses a soft limit above OPEN_MAX (10240)
+    // even when the hard limit is unlimited, so it is capped there.
+    let mut want = limit.maximum;
+    if cfg!(target_os = "macos") {
+        want = Some(want.map_or(10240, |m| m.min(10240)));
+    }
+    // Never ask for an unlimited soft limit: Linux refuses it (NOFILE cannot
+    // exceed fs.nr_open), so a raise is attempted only to a concrete value.
+    let raise = matches!((limit.current, want), (Some(current), Some(want)) if want > current);
+    if raise {
+        // Best effort, deliberately: if the system refuses (e.g. macOS with
+        // kern.maxfilesperproc lowered below 10240), the budget check works
+        // with whatever limit is in force and fails closed.
+        let _ = setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: want,
+                maximum: limit.maximum,
+            },
+        );
+    }
+    getrlimit(Resource::Nofile).current
+}
+
 fn io(e: Errno) -> WalkError {
     WalkError::Io(e.into())
 }

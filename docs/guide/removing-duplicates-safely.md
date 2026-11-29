@@ -155,7 +155,11 @@ which that flag trusts). What remains depends on how files are removed:
   can already delete files in that folder can make the removal hit a different
   file in the same folder — one they could have deleted themselves anyway.
   Files in other folders cannot be reached this way. Under `--follow-symlinks`, links
-  inside the tree are followed here too.
+  inside the tree are followed here too. Because the folders holding your scan roots
+  stay open for the whole run, naming thousands of files spread over thousands
+  of folders can exceed what the system allows; `imgdedup` then stops before
+  scanning and asks you to pass the folders themselves instead (add `--ext`
+  to keep only some file types, e.g. `--ext jpg`).
 
 ### What a skip looks like
 

@@ -98,6 +98,24 @@ fn run(args: cli::Cli) -> i32 {
         return exit_code::USAGE;
     }
 
+    // `--apply --delete` removes through the scan roots' handles, opened now,
+    // before the walk (ADR-0024, step 1); dry runs and trash need none. They
+    // are held for the whole run, so they must not starve the scan of file
+    // descriptors (issue #176): the soft limit is raised *before* they are
+    // opened, and a set of roots that would still take more than half of it is
+    // refused — here, before the `--output` record is touched or anything is
+    // scanned.
+    let mut delete_roots = None;
+    if args.apply && args.delete {
+        let limit = pinned::raise_open_file_limit();
+        let roots = pinned::RootHandles::capture(&args.paths, args.follow_symlinks);
+        if let Err(msg) = pinned::check_handle_budget(roots.distinct_dirs(), limit) {
+            diag!("error: {msg}");
+            return exit_code::USAGE;
+        }
+        delete_roots = Some(roots);
+    }
+
     // FR-21 (ADR-0018 §8): decided once, from facts probed once. In the
     // default mode progress goes to stdout when stdout is an interactive
     // terminal and to stderr otherwise; under `--json` it always goes to
@@ -250,10 +268,6 @@ fn run(args: cli::Cli) -> i32 {
     // Resolve the scan roots before anything is walked, so `--apply` can prove
     // each removal's path still leads where the scan went (issue #163).
     let path_guard = apply::PathGuard::capture(&args.paths, args.follow_symlinks);
-    // `--apply --delete` removes through the roots' handles, opened now,
-    // before the walk (ADR-0024, step 1). Dry runs and trash need none.
-    let mut delete_roots = (args.apply && args.delete)
-        .then(|| pinned::RootHandles::capture(&args.paths, args.follow_symlinks));
 
     // Stage 1 — Enumerate candidate files (ADR-0008, TASK-0302). Notifies
     // `sink` as each candidate is found (TASK-0317) so the Scanning phase
