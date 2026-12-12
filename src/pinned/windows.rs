@@ -159,7 +159,7 @@ pub(crate) fn remove(_parent: &Dir, _name: &OsStr, file: File) -> Result<(), Rem
             set_info(
                 &file,
                 FileDispositionInfo,
-                &FILE_DISPOSITION_INFO { DeleteFile: 1 },
+                &FILE_DISPOSITION_INFO { DeleteFile: true },
             )
             .map_err(RemoveError::Io)?;
         }

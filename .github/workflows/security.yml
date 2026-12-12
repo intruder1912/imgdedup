@@ -116,6 +116,8 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'deny.toml'
+              # The audit installs the channel pinned here (#191).
+              - 'rust-toolchain.toml'
               - '.github/workflows/security.yml'
             # Everything the notices check reads. Its own filter, so an edit
             # to the template or the notices file alone does not also run the
@@ -147,12 +149,29 @@ jobs:
       # reports `deps: false` on essentially every scheduled run, which would
       # turn the weekly audit into a weekly no-op. The whole point of that
       # trigger is to run irrespective of what changed.
+      #
+      # The action's container installs `rust-version` as its default, but
+      # rust-toolchain.toml overrides that, so `stable` there meant a wasted
+      # download and a rustup "override toolchain is not installed" error
+      # before the pinned one was fetched (#191). Pass the pinned channel,
+      # read from rust-toolchain.toml so there is one pin to bump.
+      - name: Read the pinned Rust toolchain
+        id: toolchain
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || steps.filter.outcome != 'success' || steps.filter.outputs.deps == 'true') }}
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - name: Audit dependencies (advisories, licenses, bans, sources)
         if: ${{ !cancelled() && (github.event_name == 'schedule' || steps.filter.outcome != 'success' || steps.filter.outputs.deps == 'true') }}
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
-          rust-version: stable
+          rust-version: ${{ steps.toolchain.outputs.channel }}
 
       # Third-party license notices (TASK-0348). THIRD-PARTY-LICENSES.txt is a
       # committed file that every release archive bundles; this fails when it

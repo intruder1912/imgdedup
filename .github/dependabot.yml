@@ -22,6 +22,15 @@ updates:
       - "dependencies"
       - "rust"
     open-pull-requests-limit: 5
+    ignore:
+      # Our windows-sys must stay on the line clap (anstyle-*) and same-file
+      # (winapi-util) already ship, so it adds bindings, not a second copy
+      # (Cargo.toml; #184 broke this and cargo-deny flagged the duplicate,
+      # #191). Lift this once those crates move to a newer line, then bump
+      # in the same PR. Security-update PRs are suppressed too; cargo-deny's
+      # advisories check stays the gate for any windows-sys RUSTSEC entry.
+      - dependency-name: "windows-sys"
+        versions: [">= 0.62"]
   # Release meta-tooling only (semantic-release; ADR-0015). Not the product
   # stack — package.json/package-lock.json exist solely to pin the release job's
   # dependency tree, which runs with `contents: write`.

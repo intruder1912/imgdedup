@@ -115,7 +115,9 @@ awk -v v="$version" '
   $0 == "name = \"imgdedup\"" { stamp = 1 }
 ' Cargo.lock >Cargo.lock.stamped
 mv Cargo.lock.stamped Cargo.lock
-grep -A1 -x 'name = "imgdedup"' Cargo.lock | grep -qx "version = \"$version\""
+# Here-string, not a pipe: `grep -q` may exit before the first grep finishes
+# writing, and under pipefail that SIGPIPE would fail the build (SC2337).
+grep -qx "version = \"$version\"" <<<"$(grep -A1 -x 'name = "imgdedup"' Cargo.lock)"
 
 if [ -n "$cross_libc" ]; then
   cargo build --release --locked --target "$target"
