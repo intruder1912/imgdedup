@@ -118,8 +118,11 @@ final call. See [`docs/adr/0003-main-branch-protection-and-merge-model.md`](docs
 [ADR-0020](docs/adr/0020-relicense-mit-or-apache-2.0.md)). Unless you
 explicitly state otherwise, any contribution intentionally submitted for
 inclusion in `imgdedup` by you, as defined in the Apache-2.0 license, shall be
-dual licensed as above, without any additional terms or conditions. Do not
-paste in code whose license is unknown or not permissive — including
+dual licensed as above, without any additional terms or conditions. You do
+not need to sign anything: no `Signed-off-by` line (Developer Certificate of
+Origin, DCO) and no contributor license agreement
+([ADR-0020 amendment](docs/adr/0020-relicense-mit-or-apache-2.0.md#amendment-2026-12-12--no-dco-or-cla-for-contributions-118)).
+Do not paste in code whose license is unknown or not permissive — including
 dependencies: new crates must satisfy the allow-list in
 [`deny.toml`](deny.toml), which CI enforces. A change to the dependency set
 also means regenerating
