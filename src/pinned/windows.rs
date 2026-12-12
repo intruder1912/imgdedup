@@ -179,6 +179,10 @@ pub(crate) fn raise_open_file_limit() -> Option<u64> {
     None
 }
 
+pub(crate) fn open_file_limit() -> Option<u64> {
+    None
+}
+
 fn is_link(file: &File) -> Result<bool, WalkError> {
     Ok(file
         .metadata()

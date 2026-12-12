@@ -71,6 +71,30 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
+// ── Walk descriptor cap (issue #193, ADR-0025) ───────────────────────────────
+
+/// The most file descriptors one walk may hold, whatever the limit.
+const WALK_MAX_OPEN: usize = 128;
+
+/// How many descriptors one walk may hold, given the soft open-file limit
+/// (`None`: no limit, or Windows). walkdir 3 holds one per open ancestor
+/// folder (two under `--follow-symlinks`), and by default never closes one,
+/// so a tree deeper than the limit would lose its deep subtrees to
+/// "Too many open files". At the cap walkdir closes the *shallowest* open
+/// folder, buffers its remaining entries and later opens its subfolders by
+/// full path, the way walkdir 2 always did past its default of 10.
+///
+/// A quarter of the limit leaves the rest to the root handles
+/// `--apply --delete` holds (up to half, issue #176), stdio and the
+/// `--output` file, with headroom; sniffing and hashing run only after the
+/// walk has closed its descriptors. The floor of 2 is ours: under
+/// `--follow-symlinks` one open folder takes two descriptors.
+fn walk_max_open(limit: Option<u64>) -> usize {
+    limit.map_or(WALK_MAX_OPEN, |l| {
+        usize::try_from(l / 4).map_or(WALK_MAX_OPEN, |q| q.clamp(2, WALK_MAX_OPEN))
+    })
+}
+
 // ── Default extension allow-list (FR-2) ──────────────────────────────────────
 
 /// The default image-extension allow-list (FR-2, ADR-0008).
@@ -720,6 +744,7 @@ fn enumerate_root(
     let walker = WalkDir::new(root)
         .max_depth(max_depth)
         .follow_links(opts.follow_symlinks)
+        .max_open(walk_max_open(crate::pinned::open_file_limit()))
         .into_iter();
 
     let mut saw_symlink = false;
@@ -910,9 +935,31 @@ fn extension_matches(path: &Path, opts: &ScopeOptions) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
     use tempfile::TempDir;
+
+    // ── Walk descriptor cap (#193, ADR-0025) ─────────────────────────────
+
+    #[test]
+    fn walk_cap_is_128_when_the_limit_is_high_or_absent() {
+        assert_eq!(walk_max_open(None), 128);
+        assert_eq!(walk_max_open(Some(10_240)), 128);
+        assert_eq!(walk_max_open(Some(512)), 128);
+    }
+
+    #[test]
+    fn walk_cap_is_a_quarter_of_a_low_limit() {
+        assert_eq!(walk_max_open(Some(256)), 64);
+        assert_eq!(walk_max_open(Some(64)), 16);
+    }
+
+    #[test]
+    fn walk_cap_never_drops_below_two() {
+        assert_eq!(walk_max_open(Some(4)), 2);
+        assert_eq!(walk_max_open(Some(0)), 2);
+    }
 
     /// Minimal spy `ProgressSink` (TASK-0317): counts the total advanced,
     /// nothing else — enumeration only ever calls `advance`, never

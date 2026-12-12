@@ -115,6 +115,11 @@ pub(crate) fn raise_open_file_limit() -> Option<u64> {
     getrlimit(Resource::Nofile).current
 }
 
+pub(crate) fn open_file_limit() -> Option<u64> {
+    use rustix::process::{Resource, getrlimit};
+    getrlimit(Resource::Nofile).current
+}
+
 fn io(e: Errno) -> WalkError {
     WalkError::Io(e.into())
 }

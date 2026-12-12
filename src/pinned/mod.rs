@@ -196,6 +196,13 @@ pub(crate) fn raise_open_file_limit() -> Option<u64> {
     sys::raise_open_file_limit()
 }
 
+/// The current soft open-file limit (Unix), or `None` where there is no such
+/// limit (Windows) or it is unlimited. The scan walk sizes its descriptor cap
+/// from it (issue #193, ADR-0025).
+pub(crate) fn open_file_limit() -> Option<u64> {
+    sys::open_file_limit()
+}
+
 /// Refuse a `--apply --delete` run that would hold more directory handles
 /// than half the open-file limit: the other half is left to the scan itself.
 /// The fix for the user is to name the folders instead of thousands of files
