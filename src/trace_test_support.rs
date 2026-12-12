@@ -32,9 +32,9 @@
 //! in the spans themselves.
 //!
 //! Installing **one** subscriber globally, once, for the whole test binary's
-//! lifetime (via [`std::sync::Once`]) removes the race at its root, in two
-//! steps (verified against `tracing-core`'s source during the architect
-//! review, because "it ran clean N times" is not an argument):
+//! lifetime (via [`std::sync::Once`]) closes the race in three steps,
+//! verified against `tracing-core`'s source during the architect reviews,
+//! because "it ran clean N times" is not an argument:
 //!
 //! 1. *Callsites already registered before the install are repaired.*
 //!    `set_global_default` builds a `Dispatch`, and `Dispatch::new` calls
@@ -50,11 +50,30 @@
 //!    `INFO`-level span, matching `--timings`'s real config) no matter who
 //!    gets there first.
 //!
-//! The only window left is the sub-microsecond one *inside* the very first
-//! `capture` call, between that interest-cache rebuild and the global
-//! default becoming visible. It is accepted deliberately: a callsite losing
-//! that race makes a `capture`-based test **fail loudly** (its expected span
-//! line is simply absent), never pass for the wrong reason. Per-test isolation is recovered by keying the (shared, global)
+//! 3. *The gap between those two is closed by a second rebuild* (issue
+//!    #196). Step 1's rebuild runs *before* the global default becomes
+//!    visible, so a callsite first registered by another thread in between
+//!    still finds no subscriber and caches `Interest::never()`, and nothing
+//!    rebuilds it later. (Before the install the max-level hint is `OFF`, so
+//!    callsites are not even registered; step 1's rebuild raises it to
+//!    `INFO`, which is what lets other threads register in the gap.) That window is short but real: it failed
+//!    `apply_emits_an_apply_span_with_expected_fields` once, and widening it
+//!    to 50 ms failed the span tests in 20 of 20 runs. So, once the global
+//!    default is set, [`ensure_installed`] waits [`SETTLE`] (so that a
+//!    registration that read "no subscriber" just before the install has
+//!    finished writing its `never`) and then calls
+//!    `tracing::callsite::rebuild_interest_cache()`, which recomputes every
+//!    registered callsite against the now-visible global default. Every
+//!    other `capture` caller blocks on the same [`Once`] until this is done,
+//!    so no `capture` runs its closure before the repair. [`capture`] also
+//!    rebuilds the cache on every call (a walk over the registered
+//!    callsites), so the one residual case heals itself by the next capture:
+//!    a registration descheduled for longer than `SETTLE` between reading "no
+//!    subscriber" and storing `never` could still land after the install's
+//!    rebuild. Losing that race only makes a `capture` test **fail loudly**
+//!    (its expected span line is absent), never pass for the wrong reason.
+//!
+//! Per-test isolation is recovered by keying the (shared, global)
 //! output buffer by [`std::thread::current().id()`], since `cargo test`
 //! never interleaves two test functions on the same OS thread — combined
 //! with clearing any stale content left by a *previous* test that happened
@@ -106,6 +125,11 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for PerThreadWriter {
 
 static INIT: Once = Once::new();
 
+/// How long to wait after the install before the final interest rebuild, so
+/// that a callsite registration that started before the global default was
+/// visible has finished writing its stale `never` (see the module doc).
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(20);
+
 /// Install the one global subscriber for this test binary, exactly once.
 fn ensure_installed() {
     INIT.call_once(|| {
@@ -118,6 +142,8 @@ fn ensure_installed() {
             .finish();
         tracing::subscriber::set_global_default(subscriber)
             .expect("the test-support tracing subscriber must install exactly once");
+        std::thread::sleep(SETTLE);
+        tracing::callsite::rebuild_interest_cache();
     });
 }
 
@@ -126,6 +152,8 @@ fn ensure_installed() {
 /// keyed by thread ID, not a `with_default` scope per call.
 pub(crate) fn capture<F: FnOnce()>(f: F) -> String {
     ensure_installed();
+    // Repair any `never` a pre-install registration stored late (#196).
+    tracing::callsite::rebuild_interest_cache();
     let id = std::thread::current().id();
     // Discard anything left over from a previous test that happened to reuse
     // this same worker thread and never drained its own output.
