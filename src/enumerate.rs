@@ -743,17 +743,22 @@ fn enumerate_root(
                     .path()
                     .map(Path::to_path_buf)
                     .unwrap_or_else(|| root.to_path_buf());
+                // The OS cause, not walkdir's `Display`: walkdir 3 prints only
+                // "<path>: i/o error for operation", dropping the cause and
+                // repeating the path, which is its own field (#187). A loop
+                // has no `io::Error`; its own text names both ends.
+                let reason = e
+                    .io_error()
+                    .map_or_else(|| e.to_string(), ToString::to_string);
                 // Depth-0 errors mean the root itself is inaccessible — that
                 // is a run-level error (ADR-0008 exit-code semantics), not a
                 // per-entry skip. Route accordingly so TASK-0311 can map
                 // non-empty `root_errors` to exit code 1.
                 if e.depth() == 0 {
-                    out.root_errors
-                        .push(EnumerateWarning::new(path, e.to_string()));
+                    out.root_errors.push(EnumerateWarning::new(path, reason));
                     record_last_root_error(out, recorder);
                 } else {
-                    out.warnings
-                        .push(EnumerateWarning::new(path, e.to_string()));
+                    out.warnings.push(EnumerateWarning::new(path, reason));
                     record_last_warning(out, recorder);
                 }
             }
@@ -1793,6 +1798,14 @@ mod tests {
             !result.warnings.is_empty(),
             "expected at least one warning for the unreadable descendant"
         );
+        // The reason is the OS cause, not walkdir's path-only text (#187).
+        assert!(
+            result.warnings.iter().all(|w| w.reason.contains("os error")
+                && !w.reason.contains("i/o error for operation")
+                && !w.reason.contains(&*bad_dir.to_string_lossy())),
+            "warning reasons must be the OS cause without the path; got: {:?}",
+            result.warnings
+        );
         // … but it must NOT appear as a root error (the scan root is readable).
         assert!(
             result.root_errors.is_empty(),
@@ -1863,6 +1876,53 @@ mod tests {
         assert_eq!(
             result.root_errors[0].path, nonexistent,
             "root_error path must be the bad root itself"
+        );
+    }
+
+    /// A symlink loop under `--follow-symlinks` is one warning whose reason
+    /// still names the loop: it has no `io::Error`, so it keeps walkdir's
+    /// own text (#187).
+    #[cfg(unix)]
+    #[test]
+    fn symlink_loop_warning_reason_names_the_loop() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(&dir, "a.jpg");
+        let sub = dir.path().join("sub");
+        fs::create_dir(&sub).unwrap();
+        std::os::unix::fs::symlink(dir.path(), sub.join("back")).unwrap();
+
+        let mut opts = ScopeOptions::default_scope();
+        opts.follow_symlinks = true;
+        let result = enumerate(&[dir.path().to_path_buf()], &opts);
+
+        assert!(result.root_errors.is_empty(), "{:?}", result.root_errors);
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].reason.contains("loop"),
+            "loop warning must say so; got: {:?}",
+            result.warnings[0].reason
+        );
+    }
+
+    /// The reason carries the OS cause and not the path, which is its own
+    /// field and printed before it (#187: walkdir 3's `Display` drops the
+    /// inner `io::Error` and repeats the path).
+    #[test]
+    fn root_error_reason_is_the_os_cause_without_the_path() {
+        let nonexistent = std::path::PathBuf::from("/does/not/exist/imgdedup_test_root.jpg");
+
+        let opts = ScopeOptions::default_scope();
+        let result = enumerate(std::slice::from_ref(&nonexistent), &opts);
+
+        assert_eq!(result.root_errors.len(), 1, "{:?}", result.root_errors);
+        let reason = &result.root_errors[0].reason;
+        assert!(
+            reason.contains("os error") && !reason.contains("i/o error for operation"),
+            "reason must be the OS cause; got: {reason:?}"
+        );
+        assert!(
+            !reason.contains(&*nonexistent.to_string_lossy()),
+            "reason must not repeat the path; got: {reason:?}"
         );
     }
 
