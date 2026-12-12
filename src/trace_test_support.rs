@@ -56,12 +56,14 @@
 //!    still finds no subscriber and caches `Interest::never()`, and nothing
 //!    rebuilds it later. (Before the install the max-level hint is `OFF`, so
 //!    callsites are not even registered; step 1's rebuild raises it to
-//!    `INFO`, which is what lets other threads register in the gap.) That window is short but real: it failed
+//!    `INFO`, which is what lets other threads register in the gap.) That
+//!    window is short but real: it failed
 //!    `apply_emits_an_apply_span_with_expected_fields` once, and widening it
 //!    to 50 ms failed the span tests in 20 of 20 runs. So, once the global
-//!    default is set, [`ensure_installed`] waits [`SETTLE`] (so that a
+//!    default is set, [`ensure_installed`] waits [`SETTLE`], so that a
 //!    registration that read "no subscriber" just before the install has
-//!    finished writing its `never`) and then calls
+//!    almost certainly written its `never` (a registration takes
+//!    microseconds), and then calls
 //!    `tracing::callsite::rebuild_interest_cache()`, which recomputes every
 //!    registered callsite against the now-visible global default. Every
 //!    other `capture` caller blocks on the same [`Once`] until this is done,
