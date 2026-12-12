@@ -1796,3 +1796,79 @@ fn a_raisable_soft_limit_is_raised_before_the_root_folders_are_opened() {
     let left = files.iter().filter(|f| f.exists()).count();
     assert_eq!(left, 100, "one of each pair is removed, one kept");
 }
+
+// ── Deep trees under a low open-file limit (issue #193) ───────────────────
+
+/// Build `root/a.png`, a copy 120 folders down, and a third copy in a
+/// shallow sibling folder. Returns the temp dir and the deep copy's path.
+#[cfg(unix)]
+fn deep_duplicate_tree() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bytes = image_bytes(ImageFormat::Png, 31, 64);
+    fs::write(dir.path().join("a.png"), &bytes).unwrap();
+    let mut deep = dir.path().join("deep");
+    for _ in 0..120 {
+        deep.push("d");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    let deep_copy = deep.join("copy.png");
+    fs::write(&deep_copy, &bytes).unwrap();
+    fs::create_dir(dir.path().join("zz")).unwrap();
+    fs::write(dir.path().join("zz").join("copy.png"), &bytes).unwrap();
+    (dir, deep_copy)
+}
+
+/// Scan `root` with the soft open-file limit lowered to 64, through the
+/// shell's `ulimit` (no `unsafe` pre-exec hook needed).
+#[cfg(unix)]
+fn scan_under_low_fd_limit(root: &std::path::Path, extra: &str) -> std::process::Output {
+    let bin = assert_cmd::cargo::cargo_bin("imgdedup");
+    std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("ulimit -n 64 && exec \"$0\" \"$1\" --json {extra}"))
+        .arg(bin)
+        .arg(root)
+        .output()
+        .expect("run sh")
+}
+
+/// #193: walkdir 3 holds a descriptor per open ancestor folder, so without a
+/// cap a tree deeper than the open-file limit loses its deep subtrees. With
+/// the cap, every copy is found and no "Too many open files" warning appears,
+/// with and without `--follow-symlinks` (two descriptors per folder).
+#[cfg(unix)]
+#[test]
+fn a_tree_deeper_than_the_open_file_limit_is_scanned_completely() {
+    let (dir, deep_copy) = deep_duplicate_tree();
+    for extra in ["", "--follow-symlinks"] {
+        let out = scan_under_low_fd_limit(dir.path(), extra);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "[{extra}] exit {:?}, stderr: {stderr}",
+            out.status
+        );
+        assert!(
+            !stderr.contains("os error 24"),
+            "[{extra}] descriptor exhaustion: {stderr}"
+        );
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+        let groups = doc["groups"].as_array().expect("groups");
+        assert_eq!(groups.len(), 1, "[{extra}] {doc}");
+        // Keeper plus removables, so the assertion does not depend on which
+        // copy the keeper policy picks.
+        let mut members: Vec<&str> = vec![groups[0]["keeper"]["path"].as_str().unwrap()];
+        members.extend(
+            groups[0]["removable"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["path"].as_str().unwrap()),
+        );
+        assert_eq!(members.len(), 3, "[{extra}] {members:?}");
+        assert!(
+            members.contains(&deep_copy.to_str().unwrap()),
+            "[{extra}] deep copy missing: {members:?}"
+        );
+    }
+}
