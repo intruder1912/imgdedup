@@ -54,7 +54,7 @@ rustix = { version = "1.1", default-features = false, features = ["std", "fs", "
 # File identity (volume serial number + file index) for the reparse reopen in
 # src/pinned/windows.rs; already in the shipped graph via same-file.
 winapi-util = "0.1"
-windows-sys = { version = "0.101", features = [
+windows-sys = { version = "0.61", features = [
   "Wdk_Foundation",
   "Wdk_Storage_FileSystem",
   "Win32_Foundation",

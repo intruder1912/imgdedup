@@ -371,7 +371,7 @@ jobs:
             exit 0
           fi
 
-          if ! printf '%s\n' "$drafts" | grep -qxF -- "$BACKFILL_TAG"; then
+          if ! grep -qxF -- "$BACKFILL_TAG" <<<"$drafts"; then
             echo "::error::'$BACKFILL_TAG' is not a draft release — a published release cannot be repaired; cut the next patch version instead (docs/process/release.md)"
             exit 1
           fi
@@ -468,7 +468,7 @@ jobs:
 
           if [ -n "$BACKFILL_TAG" ]; then
             require_semver_tag "$BACKFILL_TAG"
-            if ! git tag --list "$BACKFILL_TAG" | grep -qx "$BACKFILL_TAG"; then
+            if ! grep -qx -- "$BACKFILL_TAG" <<<"$(git tag --list "$BACKFILL_TAG")"; then
               echo "::error::tag '$BACKFILL_TAG' does not exist in this repository"
               exit 1
             fi
