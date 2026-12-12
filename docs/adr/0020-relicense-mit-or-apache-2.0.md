@@ -4,7 +4,7 @@
 - **Date:** 2026-11-14
 - **Deciders:** human owner
 - **Supersedes:** [ADR-0014](0014-project-license-gpl-3.0-only.md)
-- **Related:** TASK-0347, TASK-0336, `LICENSE-MIT`, `LICENSE-APACHE`,
+- **Related:** TASK-0347, TASK-0336, #118, `LICENSE-MIT`, `LICENSE-APACHE`,
   `Cargo.toml`, `deny.toml`,
   [ADR-0015](0015-release-publishing-tag-and-github-release.md)
 
@@ -132,7 +132,7 @@ access. The README states this in one sentence.
   still listed when the repository goes public, they remain GPL-licensed
   artifacts beside MIT/Apache ones; whether to keep or delete them is an
   owner decision for the flip. *(Decided 2026-11-14: deleted; see the note
-  above.)*
+  above.)* *(DCO decided 2026-12-12: not adopted; see the amendment below.)*
 
 ## Pros and cons of the options
 
@@ -152,6 +152,35 @@ access. The README states this in one sentence.
 - Good: the ecosystem's convention; a patent grant for those who take
   Apache-2.0; GPLv2 compatibility for those who take MIT.
 - Bad: two license files to ship.
+
+## Amendment 2026-12-12 — no DCO or CLA for contributions (#118)
+
+Outside contributions need **no `Signed-off-by` line (DCO) and no contributor
+license agreement**. Their licensing rests on Apache-2.0 section 5, which
+licenses any contribution intentionally submitted for inclusion under the
+license's own terms, plus the statement in
+[`CONTRIBUTING.md`](../../CONTRIBUTING.md) that contributions are dual
+licensed `MIT OR Apache-2.0` unless the contributor explicitly says
+otherwise.
+
+### Why
+
+- **Convention.** This "inbound = outbound" sentence is widely used by
+  `MIT OR Apache-2.0` Rust projects, and the Rust API Guidelines
+  (C-PERMISSIVE) recommend it, so contributors already know it.
+- **Cost.** A DCO adds a sign-off check to CI and a step every contributor
+  can miss, which an outside pull request then has to fix by rewriting its
+  commits. That is real friction for a project this size, and the legal gain
+  over section 5 is small. This deliberately reverses superseded ADR-0014's
+  expectation of a DCO as "the cheap next step": one CI check is cheap for
+  the maintainer, not for each contributor.
+
+### Consequences
+
+- No CI check and no pull request template item for sign-offs.
+- If the project later needs a stronger record of provenance, for example to
+  relicense again, adopting a DCO or CLA then is a new decision; it would not
+  cover contributions merged before it.
 
 ## Links
 
