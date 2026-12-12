@@ -1523,11 +1523,29 @@ fn timings_stage_close_lines_are_written_in_pipeline_order() {
 /// A stream whose reader has already gone: every write to it fails with a
 /// broken pipe. (Rust programs ignore `SIGPIPE`, so the failure arrives as an
 /// error, which `print!` / `eprintln!` turn into a panic.)
+///
+/// Issue #198: dropping the read end is not enough on its own. A child that
+/// another test spawns at the wrong moment can inherit the read end and keep
+/// it open while it runs. One way: on macOS, which has no `pipe2`, the pipe is
+/// created first and marked close-on-exec after, and a spawn in between
+/// inherits it. Writes to the pipe then succeed. So each pipe is probed
+/// before use. The test process ignores `SIGPIPE` too, so the probe gets an
+/// error instead of a signal. A probe that fails with `BrokenPipe` proves no
+/// process holds the read end any more, and none can get it later. A pipe
+/// whose read end leaked is dropped, and a new one is made.
 #[cfg(unix)]
 fn broken_pipe() -> std::process::Stdio {
-    let (reader, writer) = std::io::pipe().expect("pipe");
-    drop(reader);
-    writer.into()
+    use std::io::{ErrorKind, Write};
+    for _ in 0..100 {
+        let (reader, mut writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+        match writer.write(b"x") {
+            Err(e) if e.kind() == ErrorKind::BrokenPipe => return writer.into(),
+            Err(e) => panic!("probing the closed pipe: {e}"),
+            Ok(_) => {} // A child elsewhere still holds the read end.
+        }
+    }
+    panic!("no pipe with its read end closed everywhere in 100 tries (#198)");
 }
 
 #[cfg(unix)]
