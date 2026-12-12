@@ -54,6 +54,13 @@ skip = [
   # wasm-bindgen-macro-support and windows-implement are still on syn 2.
   # Drop once they move.
   { crate = "syn@2", reason = "ecosystem syn 2 -> 3 transition (serde_derive on syn 3)" },
+  # walkdir 3 (its openat-style rewrite closes walkdir 2's symlink-swap
+  # TOCTOU during the scan) is on windows-sys 0.101; clap (anstyle-*),
+  # rustix/errno and same-file (winapi-util) are still on 0.61, and so is our
+  # own windows-sys (Cargo.toml, .github/dependabot.yml). Drop both entries,
+  # and move ours, once those crates reach 0.101 (#187).
+  { crate = "windows-sys@0.101", reason = "walkdir 3 is on 0.101; clap, rustix and same-file still on 0.61" },
+  { crate = "windows-link@0.101", reason = "pulled in by windows-sys 0.101 (walkdir 3)" },
 ]
 wildcards = "deny"
 
