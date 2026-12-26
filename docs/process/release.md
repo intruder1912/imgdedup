@@ -423,10 +423,11 @@ Known limits:
   does not reproduce those files.
 - `blake3`, `mimalloc`, `objc2`, `objc2-encode` and `objc2-foundation` appear with the
   standard text of their license, because their packages hold no license
-  file the tool finds. `blake3`'s own file is that same standard text. The
+  file the tool finds. `blake3`'s own file is that same standard text
+  with its copyright line filled in, which the introduction repeats. The
   three `objc2` crates ship no license file and name no copyright holder, so
   their section shows the MIT text with its `<year> <copyright holders>`
   placeholder; the file's introduction explains this. `mimalloc` (since 3.7.3)
   ships no license file either and shares that section, but its sources do name
-  a holder, so the introduction names it and points to the full notice under
-  `libmimalloc-sys`.
+  their holders, so the introduction names them and points to the full notice
+  under `libmimalloc-sys`.

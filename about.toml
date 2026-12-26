@@ -34,9 +34,10 @@ targets = [
 #
 # Five crates fall back to cargo-about's standard license text because their
 # packages carry no text the scan finds: blake3 (Apache-2.0; its files have
-# unusual names and hold the standard text) and mimalloc, objc2, objc2-encode
-# and objc2-foundation (MIT; they ship no license file at all). mimalloc's
-# holder is named in the template; its full notice is libmimalloc-sys's.
+# unusual names and hold the standard text with the copyright line filled in)
+# and mimalloc, objc2, objc2-encode and objc2-foundation (MIT; they ship no
+# license file at all). The template names the holders of blake3 and mimalloc;
+# mimalloc's full notice is libmimalloc-sys's.
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 
