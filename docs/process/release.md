@@ -407,11 +407,26 @@ that binary.
   every archive. Crate versions are left out, so most version bumps do not
   change the file.
 
-When a Dependabot cargo PR fails this check, check out its branch, run
-`make notices`, and push the result to that branch. Dependabot stops
-rebasing a PR once someone else has pushed to its branch, so update that
-branch by hand from then on. Use the `cargo-about` version pinned in
-`security.yml`; another version may format the file differently.
+When a Dependabot cargo PR changes the notices, the `Notices` workflow
+(`.github/workflows/notices.yml`,
+[ADR-0026](../adr/0026-regenerate-license-notices-on-dependabot-prs.md))
+commits the regenerated file to its branch. GitHub does not start CI by itself
+for that commit, so:
+
+1. **Read the notices diff.** No check covers its content. Look for a crate
+   newly listed under a text with a placeholder such as
+   `<year> <copyright holders>` (its package holds no license file the tool
+   finds: check whether its sources name a holder, and name them in the
+   template's introduction), and for a changed copyright holder.
+2. Select **Approve workflows to run** on the PR.
+3. Merge when the checks pass.
+
+Dependabot stops rebasing a PR once someone else has pushed to its branch, and
+that includes this workflow; comment `@dependabot recreate` to have it start
+again from `main`, which discards every other commit on the branch. To
+regenerate by hand instead, check out the branch, run `make notices` and push.
+Use the `cargo-about` version pinned in `scripts/install-cargo-about.sh`;
+another version may format the file differently.
 
 Known limits:
 
