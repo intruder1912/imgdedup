@@ -76,7 +76,7 @@ This runs Markdown lint, spell check, link check, shell script lint
 `clippy`, the full Rust test suite, the dependency audit (`cargo deny`,
 which needs `cargo-deny` installed), and the third-party license-notices check
 (`scripts/notices.sh --check`, which needs `cargo-about` at the version pinned
-in `.github/workflows/security.yml`). See [`scripts/`](scripts/) and the
+in `scripts/install-cargo-about.sh`). See [`scripts/`](scripts/) and the
 [`Makefile`](Makefile). If a tool is not installed, the script tells you how to
 install it. CI runs the same checks and is the enforcement boundary.
 

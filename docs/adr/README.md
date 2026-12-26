@@ -45,6 +45,7 @@ the options considered, the decision, and its consequences. They use a
 | [0023](0023-test-coverage-floor-and-reporting.md) | Test coverage floor and reporting | accepted |
 | [0024](0024-handle-based-removal-for-delete.md) | Handle-based removal for `--delete` | accepted |
 | [0025](0025-bounded-descriptors-for-the-scan-walk.md) | Bounded file descriptors for the scan walk | accepted |
+| [0026](0026-regenerate-license-notices-on-dependabot-prs.md) | Regenerate the license notices on Dependabot cargo PRs | accepted |
 
 > The technology-stack and core design ADRs for PRD-0001 (0007–0010) have
 > landed; ADR-0015 closes the release-mechanism question ADR-0004 left open.

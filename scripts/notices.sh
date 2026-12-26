@@ -8,7 +8,7 @@
 # copies it, so no extra tool runs on the path that builds published binaries.
 #
 # Needs cargo-about (brew install cargo-about / cargo install cargo-about).
-# CI pins the version in security.yml; a different version may format the
+# CI pins the version in install-cargo-about.sh; a different version may format the
 # file differently, so use that one when regenerating.
 #
 # Usage: notices.sh [--check]
@@ -33,7 +33,7 @@ template="scripts/notices/third-party-licenses.hbs"
 if ! command -v cargo-about >/dev/null; then
     echo "error: cargo-about is required for the license-notices check." >&2
   echo "       Install: brew install cargo-about  (or: cargo install cargo-about --locked)" >&2
-  echo "       CI pins the version in .github/workflows/security.yml; use that one." >&2
+  echo "       CI pins the version in scripts/install-cargo-about.sh; use that one." >&2
   exit 1
 fi
 
