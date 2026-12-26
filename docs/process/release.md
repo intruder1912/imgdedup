@@ -230,7 +230,7 @@ carries a **glibc ≥ 2.39** floor (Ubuntu 24.04/Debian 13/Fedora 40+). The
 one that is not) and run on any Linux; they are built on a glibc runner of the
 same architecture, with `musl-tools` installed for the C code in blake3 and
 mimalloc. musl builds use mimalloc instead of musl's own allocator, which made
-a parallel scan about 3.4× slower (ADR-0022). There is no `aarch64` glibc
+a parallel scan about 2.6 to 3.4× slower (ADR-0022). There is no `aarch64` glibc
 Linux build: the static one covers every ARM64 Linux. CI's `rust` job tests
 both ARM architectures and both musl targets on every PR.
 
@@ -421,9 +421,13 @@ Known limits:
   the binary, but `cargo-about` cannot see them. The file names them in one
   fixed paragraph that points to `rust-lang/rust` for their license files; it
   does not reproduce those files.
-- `blake3`, `objc2`, `objc2-encode` and `objc2-foundation` appear with the
+- `blake3`, `mimalloc`, `objc2`, `objc2-encode` and `objc2-foundation` appear with the
   standard text of their license, because their packages hold no license
-  file the tool finds. `blake3`'s own file is that same standard text. The
+  file the tool finds. `blake3`'s own file is that same standard text
+  with its copyright line filled in, which the introduction repeats. The
   three `objc2` crates ship no license file and name no copyright holder, so
   their section shows the MIT text with its `<year> <copyright holders>`
-  placeholder; the file's introduction explains this.
+  placeholder; the file's introduction explains this. `mimalloc` (since 3.7.3)
+  ships no license file either and shares that section, but its sources do name
+  their holders, so the introduction names them and points to the full notice
+  under `libmimalloc-sys`.
