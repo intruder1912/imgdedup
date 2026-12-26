@@ -184,5 +184,5 @@ still builds only the container's gnu target.
 - [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
   — arm64 labels; free for public repositories.
 - [Rust platform support](https://doc.rust-lang.org/nightly/rustc/platform-support.html)
-- [mimalloc (Rust crate)](https://github.com/purpleprotocol/mimalloc_rust)
+- [mimalloc (Rust crate)](https://github.com/microsoft/mimalloc/tree/dev3/contrib/rust)
 - [`../process/release.md`](../process/release.md#distribution-targets)

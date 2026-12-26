@@ -33,7 +33,7 @@ walkdir = "3"
 # about 3.4x slower than the glibc build in a measured run; mimalloc brings
 # it to about 1.3x. Other targets keep their platform allocator.
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = "0.1.52"
+mimalloc = "3.7.3"
 
 # Unix only, for the O_NONBLOCK / O_NOCTTY constants that std does not export
 # (issue #174, src/regular_file.rs). Constants only: no unsafe calls. The same
