@@ -99,10 +99,30 @@ produced byte-identical `--json` output.
 | `aarch64-unknown-linux-musl`, musl malloc | 2.32 s (3.4×) |
 | `aarch64-unknown-linux-musl`, mimalloc | 0.87 s (1.28×) |
 
+*Re-measured on 2026-12-26 (issue #206)* after mimalloc moved from 0.1.52 to
+3.7.3, the first crate release from Microsoft's own repository (#202). Same
+kind of container and 5 cores, the same source apart from the allocator, a newly
+generated fixture (60,000 small and 40 large files, 2.4 GB, warm page cache),
+median of twelve shuffled rounds, byte-identical `--json` output:
+
+| Build | Time | Peak memory |
+|---|---|---|
+| `aarch64-unknown-linux-gnu` (glibc malloc) | 0.97 s | 41 MiB |
+| `aarch64-unknown-linux-musl`, musl malloc | 2.53 s (2.60×) | 38 MiB |
+| `aarch64-unknown-linux-musl`, mimalloc 0.1.52 | 1.25 s (1.29×) | 60 MiB |
+| `aarch64-unknown-linux-musl`, mimalloc 3.7.3 | 1.23 s (1.26×) | 62 MiB |
+
+The two mimalloc versions do not differ measurably: the paired time ratio is
+0.98, with a 95% interval of 0.95 to 1.04. Absolute times are not comparable
+with the first table (new fixture, separate run). The mimalloc ratio reproduced
+(1.28× then, 1.29× now for the same version); the musl malloc ratio did not
+(3.4× then, 2.60× now), and the cause was not investigated. The conclusion is
+unchanged. x86_64 was not measured.
+
 So `Cargo.toml` adds `mimalloc` under `[target.'cfg(target_env =
 "musl")'.dependencies]`, and `src/main.rs` sets it as the `#[global_allocator]`
 under the same `cfg`. Every other target is unchanged and keeps its
-platform's allocator. The remaining 1.28× is musl itself (I/O and `memcpy`
+platform's allocator. The remaining ~1.3× is musl itself (I/O and `memcpy`
 paths, for example). It is accepted: on x86_64, where both builds exist, users
 whose system has glibc 2.39 keep the faster gnu build, and the user guide says
 so. mimalloc and its `-sys` crate are MIT, as is the Microsoft mimalloc C

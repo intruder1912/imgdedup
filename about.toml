@@ -32,10 +32,11 @@ targets = [
 # and stay listed: naming a crate too many costs nothing. The Rust standard
 # library is invisible to cargo-about; the template names it in fixed text.
 #
-# Four crates fall back to cargo-about's standard license text because their
+# Five crates fall back to cargo-about's standard license text because their
 # packages carry no text the scan finds: blake3 (Apache-2.0; its files have
-# unusual names and hold the standard text) and objc2, objc2-encode and
-# objc2-foundation (MIT; they ship no license file at all).
+# unusual names and hold the standard text) and mimalloc, objc2, objc2-encode
+# and objc2-foundation (MIT; they ship no license file at all). mimalloc's
+# holder is named in the template; its full notice is libmimalloc-sys's.
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 
